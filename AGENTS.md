@@ -256,6 +256,13 @@ reproduce con `ffplay`. No abre puertos, no sirve web, no escribe archivos. Requ
 leen el archivo en tiempo de ejecución y no contienen la clave. `capture-playback.sh` usa el login
 manual del portal, no el env.
 
+### Desarrollo Rust
+
+- `cargo run -p camdesktop --example probe`: spike Fase 0; conecta directo, demuxea y decodifica
+  100 frames de vídeo y audio. Requiere FFmpeg 9 dev y `~/.config/wifi_cam.env`.
+- Resultados en `docs/SPIKE.md`; tests con `./scripts/check.sh`.
+- La app final vive en `crates/camdesktop`; el protocolo en `crates/cam-core`.
+
 ### Reproductor directo, sin host
 
 - `prototypes/python/tools/direct_player.py` hace `GET /livestream/NN` con HTTP Basic y parsea la cabecera SDP y las

@@ -12,3 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 cam-core = { path = "../cam-core" }
+
+[dev-dependencies]
+anyhow.workspace = true
+ffmpeg-next.workspace = true

@@ -7,3 +7,6 @@ repository.workspace = true
 description = "Core protocol client for local EseeCloud-style cameras"
 
 [dependencies]
+base64.workspace = true
+thiserror.workspace = true
+ureq.workspace = true

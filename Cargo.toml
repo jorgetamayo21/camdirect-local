@@ -12,3 +12,8 @@ license = "MIT"
 repository = "https://github.com/jorgetamayo21/camdirect-local"
 
 [workspace.dependencies]
+anyhow = "1"
+base64 = "0.22"
+ffmpeg-next = "9.1"
+thiserror = "2"
+ureq = "2"

@@ -171,13 +171,15 @@ Desglose Linux típico:
 
 ## Fases
 
-### Fase 0 — Spike
+### Fase 0 — Spike (completada)
 
-- Crear workspace Rust.
-- Implementar `cam-core`: conexión, SDP/RTP, extracción H.264/AAC, PTS.
-- CLI de prueba: decodificar 100 frames de vídeo y audio.
-- Imprimir resolución, sample rate y PTS.
-- Verificar `ffmpeg-next` con FFmpeg 9.
+- Workspace Rust creado.
+- `cam-core`: conexión, SDP/RTP, extracción H.264/AAC, PTS.
+- Probe en `crates/camdesktop/examples/probe.rs`.
+- Verificado: 640x360, AAC 8 kHz mono, PTS monotónicos.
+- `ffmpeg-next` 9.1.0 funciona con FFmpeg 9.
+
+Resultados en `docs/SPIKE.md`.
 
 ### Fase 1 — Decode y audio
 

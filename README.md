@@ -5,8 +5,8 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 
 ## Estado
 
-Repositorio en fase de organización. La app final será Rust + egui + FFmpeg.
-Los prototipos Python/JS ya funcionan y quedan como referencia.
+Fase 0 completada: `cam-core` conecta directo, demuxea y decodifica vídeo + audio.
+La app final será Rust + egui + FFmpeg. Los prototipos Python/JS quedan como referencia.
 
 Objetivo v1 (Linux):
 
