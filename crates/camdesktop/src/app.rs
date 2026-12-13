@@ -10,6 +10,21 @@ use crate::pipeline::{Pipeline, VideoFrame};
 use crate::ptz_worker::{Command, PtzWorker};
 use crate::settings::{AppConfig, config_exists};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoldSource {
+    Pointer,
+    Keyboard,
+}
+
+fn key_for_axis(axis: Axis) -> egui::Key {
+    match axis {
+        Axis::Up => egui::Key::ArrowUp,
+        Axis::Down => egui::Key::ArrowDown,
+        Axis::Left => egui::Key::ArrowLeft,
+        Axis::Right => egui::Key::ArrowRight,
+    }
+}
+
 pub struct App {
     config: Option<AppConfig>,
     draft: AppConfig,
@@ -26,6 +41,7 @@ pub struct App {
     ptz_speed: u8,
     held_axis: Option<Axis>,
     held_refresh: Option<std::time::Instant>,
+    held_source: Option<HoldSource>,
 }
 
 impl App {
@@ -59,6 +75,7 @@ impl App {
             ptz_speed: 20,
             held_axis: None,
             held_refresh: None,
+            held_source: None,
         };
         if let Some(config) = loaded {
             app.start_runtime(config);
@@ -69,6 +86,7 @@ impl App {
     fn start_runtime(&mut self, config: AppConfig) {
         self.held_axis = None;
         self.held_refresh = None;
+        self.held_source = None;
         self.pipeline = None;
         self.ptz = None;
         self.audio = None;
@@ -166,6 +184,7 @@ impl App {
             self.send_ptz(Command::Stop(self.ptz_speed));
             self.held_axis = None;
             self.held_refresh = None;
+            self.held_source = None;
         }
     }
 
@@ -256,6 +275,7 @@ impl App {
             self.send_ptz(Command::Start(axis, self.ptz_speed));
             self.held_axis = Some(axis);
             self.held_refresh = Some(std::time::Instant::now());
+            self.held_source = Some(HoldSource::Pointer);
         }
     }
 
@@ -263,6 +283,18 @@ impl App {
         ui.vertical(|ui| {
             ui.heading("PTZ");
             ui.add_space(4.0);
+            if self.held_axis.is_none() && !self.settings_open && ui.input(|input| input.focused) {
+                for axis in [Axis::Up, Axis::Down, Axis::Left, Axis::Right] {
+                    let key = key_for_axis(axis);
+                    if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                        self.send_ptz(Command::Start(axis, self.ptz_speed));
+                        self.held_axis = Some(axis);
+                        self.held_refresh = Some(std::time::Instant::now());
+                        self.held_source = Some(HoldSource::Keyboard);
+                        break;
+                    }
+                }
+            }
             ui.vertical_centered(|ui| {
                 egui::Grid::new("ptz_cross")
                     .spacing([4.0, 4.0])
@@ -290,7 +322,10 @@ impl App {
                     });
             });
             ui.label(
-                egui::RichText::new("Mantené una flecha para mover; al soltar se detiene.").small(),
+                egui::RichText::new(
+                    "Mantené una flecha o usá el teclado (↑↓←→); al soltar se detiene.",
+                )
+                .small(),
             );
 
             if ui
@@ -310,7 +345,16 @@ impl App {
             );
 
             if let Some(axis) = self.held_axis {
-                if ui.input(|input| input.pointer.primary_down()) {
+                let still_held = match self.held_source {
+                    Some(HoldSource::Pointer) => ui.input(|input| input.pointer.primary_down()),
+                    Some(HoldSource::Keyboard) => {
+                        !self.settings_open
+                            && !ui.ctx().egui_wants_keyboard_input()
+                            && ui.input(|input| input.focused && input.key_down(key_for_axis(axis)))
+                    }
+                    None => false,
+                };
+                if still_held {
                     let now = std::time::Instant::now();
                     let refresh = self.held_refresh.unwrap_or(now);
                     if now.duration_since(refresh) >= Duration::from_millis(700) {
@@ -321,6 +365,7 @@ impl App {
                     self.send_ptz(Command::Stop(self.ptz_speed));
                     self.held_axis = None;
                     self.held_refresh = None;
+                    self.held_source = None;
                 }
             }
 

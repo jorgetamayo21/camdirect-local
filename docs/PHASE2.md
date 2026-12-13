@@ -14,6 +14,7 @@ Fecha: 2026-12-13
 - Migración inicial desde `~/.config/wifi_cam.env` si no hay config propia.
 - PTZ:
   - Flechas con movimiento continuo y stop al soltar.
+- Flechas del teclado (↑↓←→) con el mismo hold/release.
   - Watchdog: stop automático si no hay refresco en 2 s.
   - Stop y Giro continuo.
   - Velocidad 1–63.
@@ -63,6 +64,7 @@ No versionar la configuración real.
 - Cruz 3x3: arriba, izquierda, stop, derecha, abajo.
 - Stop al centro con tooltip; no corta el vídeo.
 - Giro continuo, velocidad y presets debajo.
+- Teclado: flechas para mover; soltar detiene.
 
 ## Limitaciones
 
