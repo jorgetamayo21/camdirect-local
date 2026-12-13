@@ -5,7 +5,7 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 
 ## Estado
 
-Fase 2 completada: ajustes, PTZ, presets, HD/SD y reconexión.
+Fase 3 completada: AppImage autocontenida con FFmpeg LGPL.
 La app es Rust + egui + FFmpeg. Los prototipos Python/JS quedan como referencia.
 
 Objetivo v1 (Linux):

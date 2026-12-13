@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CamDirect Local
+Comment=Visor local y control PTZ para cámara EseeCloud
+Exec=camdirect-local
+Icon=camdirect-local
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=camera;ptz;local;eseecloud;

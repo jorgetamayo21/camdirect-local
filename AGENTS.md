@@ -261,7 +261,10 @@ manual del portal, no el env.
 - `cargo run -p camdesktop`: app con vídeo, audio, ajustes, PTZ, presets, HD/SD y reconexión.
 - `cargo run -p camdesktop --example probe`: spike Fase 0; conecta directo, demuxea y decodifica
   100 frames de vídeo y audio. Requiere FFmpeg 9 dev y `~/.config/wifi_cam.env`.
-- Resultados en `docs/SPIKE.md`, `docs/PHASE1.md` y `docs/PHASE2.md`; tests con `./scripts/check.sh`.
+- Resultados en `docs/SPIKE.md`, `docs/PHASE1.md`, `docs/PHASE2.md` y `docs/PHASE3.md`;
+  tests con `./scripts/check.sh`.
+- Empaquetado: `packaging/ffmpeg/build-lgpl.sh` + `packaging/linux/build-appimage.sh`.
+  AppImage en `packaging/linux/dist/`.
 - La app final vive en `crates/camdesktop`; el protocolo en `crates/cam-core`.
 
 ### Reproductor directo, sin host

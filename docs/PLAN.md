@@ -202,12 +202,13 @@ Resultados en `docs/PHASE1.md`.
 
 Resultados en `docs/PHASE2.md`.
 
-### Fase 3 — Empaquetado
+### Fase 3 — Empaquetado (completada)
 
 - Build LGPL mínima de FFmpeg.
-- Empaquetar binario y librerías.
-- AppImage y `.tar.gz`.
-- Probar en entorno sin FFmpeg ni `ffplay`.
+- AppImage con binario, libs, icono y desktop.
+- Prueba en entorno limpio sin FFmpeg ni `ffplay`.
+
+Resultados en `docs/PHASE3.md`.
 
 ### Fase 4 — Validación
 

@@ -27,3 +27,9 @@ frames.jsonl
 browser_capture/
 snapshots/
 .DS_Store
+/packaging/ffmpeg/out/
+/packaging/linux/dist/
+/packaging/linux/AppDir/
+*.AppDir/
+/packaging/ffmpeg/work/
+/packaging/linux/tools/
