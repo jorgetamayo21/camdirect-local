@@ -1,0 +1,367 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use cam_core::adts::AdtsHeader;
+use cam_core::clock::RtpClock;
+use cam_core::config::CameraConfig;
+use cam_core::h264::to_annexb;
+use cam_core::stream::CameraStream;
+use crossbeam_channel::{Receiver, Sender, bounded};
+use ffmpeg_next::{ChannelLayout, Packet, codec, decoder, format, frame, software};
+
+use crate::audio::AudioSink;
+
+#[derive(Clone)]
+struct MediaPacket {
+    pts_us: i64,
+    payload: Vec<u8>,
+}
+
+pub struct VideoFrame {
+    pub pts_us: i64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub struct Pipeline {
+    pub video_rx: Receiver<VideoFrame>,
+    pub status: Arc<Mutex<String>>,
+    stop: Arc<AtomicBool>,
+    _handles: Vec<JoinHandle<()>>,
+}
+
+impl Pipeline {
+    pub fn start(config: CameraConfig, audio: Option<AudioSink>) -> Self {
+        let (video_tx, video_rx) = bounded(64);
+        let (audio_tx, audio_rx) = bounded(64);
+        let (frame_tx, frame_rx) = bounded(8);
+        let stop = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new("conectando".to_string()));
+
+        let mut handles = Vec::new();
+        handles.push(spawn_network(
+            config,
+            Arc::clone(&stop),
+            video_tx,
+            audio_tx,
+            Arc::clone(&status),
+        ));
+        handles.push(spawn_video(
+            video_rx,
+            frame_tx,
+            Arc::clone(&stop),
+            Arc::clone(&status),
+        ));
+        if let Some(sink) = audio {
+            handles.push(spawn_audio(
+                audio_rx,
+                sink,
+                Arc::clone(&stop),
+                Arc::clone(&status),
+            ));
+        }
+
+        Self {
+            video_rx: frame_rx,
+            status,
+            stop,
+            _handles: handles,
+        }
+    }
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn set_status(status: &Arc<Mutex<String>>, text: impl Into<String>) {
+    if let Ok(mut value) = status.lock() {
+        *value = text.into();
+    }
+}
+
+fn spawn_network(
+    config: CameraConfig,
+    stop: Arc<AtomicBool>,
+    video_tx: Sender<MediaPacket>,
+    audio_tx: Sender<MediaPacket>,
+    status: Arc<Mutex<String>>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut stream = match CameraStream::open(&config) {
+            Ok(stream) => stream,
+            Err(err) => {
+                set_status(&status, format!("error: {err}"));
+                return;
+            }
+        };
+        set_status(&status, "en vivo");
+        let video_pt = stream.info.video_pt;
+        let audio_pt = stream.info.audio_pt;
+        let mut clock = RtpClock::new(1_000_000);
+        while !stop.load(Ordering::Relaxed) {
+            let packet = match stream.recv() {
+                Ok(packet) => packet,
+                Err(err) => {
+                    set_status(&status, format!("desconectado: {err}"));
+                    return;
+                }
+            };
+            if packet.payload_type == video_pt {
+                let media = MediaPacket {
+                    pts_us: clock.pts_us(packet.timestamp),
+                    payload: packet.payload,
+                };
+                let _ = video_tx.send_timeout(media, Duration::from_millis(250));
+            } else if Some(packet.payload_type) == audio_pt {
+                let media = MediaPacket {
+                    pts_us: clock.pts_us(packet.timestamp),
+                    payload: packet.payload,
+                };
+                let _ = audio_tx.send_timeout(media, Duration::from_millis(250));
+            }
+        }
+    })
+}
+
+fn spawn_video(
+    rx: Receiver<MediaPacket>,
+    tx: Sender<VideoFrame>,
+    stop: Arc<AtomicBool>,
+    status: Arc<Mutex<String>>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        if let Err(err) = video_loop(rx, tx, stop, &status) {
+            set_status(&status, format!("vídeo: {err}"));
+        }
+    })
+}
+
+fn video_loop(
+    rx: Receiver<MediaPacket>,
+    tx: Sender<VideoFrame>,
+    stop: Arc<AtomicBool>,
+    status: &Arc<Mutex<String>>,
+) -> Result<()> {
+    let codec = decoder::find(codec::Id::H264).context("decoder H264 no disponible")?;
+    let mut context = codec::Context::new_with_codec(codec);
+    context.set_time_base((1, 1_000_000));
+    let mut decoder = context.decoder().video().context("abrir decoder H264")?;
+    let mut scaler: Option<Scaler> = None;
+    let mut decoded = frame::Video::empty();
+    let mut frames = 0_u64;
+    let mut last_report = Instant::now();
+    let _ = status;
+
+    while !stop.load(Ordering::Relaxed) {
+        let media = match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(media) => media,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
+        let data = to_annexb(&media.payload);
+        let mut packet = Packet::copy(data.as_ref());
+        packet.set_pts(Some(media.pts_us));
+        packet.set_dts(Some(media.pts_us));
+        decoder.send_packet(&packet).context("send H264")?;
+
+        loop {
+            match decoder.receive_frame(&mut decoded) {
+                Ok(()) => {
+                    let key = (decoded.format(), decoded.width(), decoded.height());
+                    if scaler
+                        .as_ref()
+                        .map(|value| value.key != key)
+                        .unwrap_or(true)
+                    {
+                        let context = software::scaling::Context::get(
+                            decoded.format(),
+                            decoded.width(),
+                            decoded.height(),
+                            format::Pixel::RGBA,
+                            decoded.width(),
+                            decoded.height(),
+                            software::scaling::Flags::BILINEAR,
+                        )
+                        .context("crear scaler RGBA")?;
+                        scaler = Some(Scaler { key, context });
+                    }
+                    let scaler = scaler.as_mut().expect("scaler");
+                    let mut rgba = frame::Video::empty();
+                    scaler
+                        .context
+                        .run(&decoded, &mut rgba)
+                        .context("scale RGBA")?;
+                    let width = rgba.width() as usize;
+                    let height = rgba.height() as usize;
+                    let stride = rgba.stride(0);
+                    let data = rgba.data(0);
+                    let mut pixels = Vec::with_capacity(width * height * 4);
+                    for row in 0..height {
+                        let start = row * stride;
+                        pixels.extend_from_slice(&data[start..start + width * 4]);
+                    }
+                    let frame = VideoFrame {
+                        pts_us: decoded.timestamp().unwrap_or(media.pts_us),
+                        width: width as u32,
+                        height: height as u32,
+                        rgba: pixels,
+                    };
+                    let _ = tx.try_send(frame);
+                    frames += 1;
+                    if last_report.elapsed() >= Duration::from_secs(5) {
+                        eprintln!("video frames={frames}");
+                        last_report = Instant::now();
+                    }
+                }
+                Err(ffmpeg_next::Error::Other { .. }) | Err(ffmpeg_next::Error::Eof) => break,
+                Err(err) => return Err(err).context("receive H264"),
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Scaler {
+    key: (format::Pixel, u32, u32),
+    context: software::scaling::Context,
+}
+
+fn spawn_audio(
+    rx: Receiver<MediaPacket>,
+    sink: AudioSink,
+    stop: Arc<AtomicBool>,
+    status: Arc<Mutex<String>>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        if let Err(err) = audio_loop(rx, sink, stop, &status) {
+            set_status(&status, format!("audio: {err}"));
+        }
+    })
+}
+
+fn audio_loop(
+    rx: Receiver<MediaPacket>,
+    sink: AudioSink,
+    stop: Arc<AtomicBool>,
+    status: &Arc<Mutex<String>>,
+) -> Result<()> {
+    let mut decoder: Option<decoder::Audio> = None;
+    let mut resampler: Option<Resampler> = None;
+    let mut decoded = frame::Audio::empty();
+    let mut chunks = 0_u64;
+    let mut samples_total = 0_u64;
+    let mut last_report = Instant::now();
+    let _ = status;
+
+    while !stop.load(Ordering::Relaxed) {
+        let media = match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(media) => media,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
+        let header = match AdtsHeader::parse(&media.payload) {
+            Ok(header) => header,
+            Err(err) => {
+                eprintln!("ADTS: {err}");
+                continue;
+            }
+        };
+        if decoder.is_none() {
+            decoder = Some(build_audio_decoder(&header)?);
+            sink.mark_start(media.pts_us);
+        }
+        let raw = header.raw_payload(&media.payload);
+        let mut packet = Packet::copy(raw);
+        packet.set_pts(Some(media.pts_us));
+        packet.set_dts(Some(media.pts_us));
+        decoder
+            .as_mut()
+            .expect("audio")
+            .send_packet(&packet)
+            .context("send AAC")?;
+
+        loop {
+            match decoder.as_mut().expect("audio").receive_frame(&mut decoded) {
+                Ok(()) => {
+                    let key = (decoded.format(), decoded.channel_layout(), decoded.rate());
+                    if resampler
+                        .as_ref()
+                        .map(|value| value.key != key)
+                        .unwrap_or(true)
+                    {
+                        let layout = if sink.format().channels == 1 {
+                            ChannelLayout::MONO
+                        } else {
+                            ChannelLayout::STEREO
+                        };
+                        let context = software::resampling::Context::get(
+                            decoded.format(),
+                            decoded.channel_layout(),
+                            decoded.rate(),
+                            format::Sample::F32(ffmpeg_next::format::sample::Type::Packed),
+                            layout,
+                            sink.format().sample_rate,
+                        )
+                        .context("crear resampler")?;
+                        resampler = Some(Resampler {
+                            key,
+                            output_layout: layout,
+                            context,
+                        });
+                    }
+                    let resampler = resampler.as_mut().expect("resampler");
+                    let output_samples = decoded
+                        .samples()
+                        .saturating_mul(sink.format().sample_rate as usize)
+                        .checked_div(decoded.rate() as usize)
+                        .unwrap_or(decoded.samples())
+                        .saturating_add(256);
+                    let mut output = frame::Audio::new(
+                        format::Sample::F32(ffmpeg_next::format::sample::Type::Packed),
+                        output_samples,
+                        resampler.output_layout,
+                    );
+                    resampler
+                        .context
+                        .run(&decoded, &mut output)
+                        .context("resample AAC")?;
+                    let samples = output.plane::<f32>(0);
+                    sink.push(samples);
+                    chunks += 1;
+                    samples_total += samples.len() as u64;
+                    if last_report.elapsed() >= Duration::from_secs(5) {
+                        eprintln!(
+                            "audio chunks={chunks} samples={samples_total} clock={:?}",
+                            sink.clock().pts_us()
+                        );
+                        last_report = Instant::now();
+                    }
+                }
+                Err(ffmpeg_next::Error::Other { .. }) | Err(ffmpeg_next::Error::Eof) => break,
+                Err(err) => return Err(err).context("receive AAC"),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn build_audio_decoder(header: &AdtsHeader) -> Result<decoder::Audio> {
+    let codec = decoder::find(codec::Id::AAC).context("decoder AAC no disponible")?;
+    let mut context = codec::Context::new_with_codec(codec);
+    context.set_extradata(Some(header.audio_specific_config()));
+    context.set_time_base((1, 1_000_000));
+    context.decoder().audio().context("abrir decoder AAC")
+}
+
+struct Resampler {
+    key: (format::Sample, ChannelLayout, u32),
+    output_layout: ChannelLayout,
+    context: software::resampling::Context,
+}

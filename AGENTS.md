@@ -258,9 +258,10 @@ manual del portal, no el env.
 
 ### Desarrollo Rust
 
+- `cargo run -p camdesktop`: app mínima con vídeo y audio sincronizados.
 - `cargo run -p camdesktop --example probe`: spike Fase 0; conecta directo, demuxea y decodifica
   100 frames de vídeo y audio. Requiere FFmpeg 9 dev y `~/.config/wifi_cam.env`.
-- Resultados en `docs/SPIKE.md`; tests con `./scripts/check.sh`.
+- Resultados en `docs/SPIKE.md` y `docs/PHASE1.md`; tests con `./scripts/check.sh`.
 - La app final vive en `crates/camdesktop`; el protocolo en `crates/cam-core`.
 
 ### Reproductor directo, sin host

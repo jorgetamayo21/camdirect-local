@@ -181,13 +181,16 @@ Desglose Linux típico:
 
 Resultados en `docs/SPIKE.md`.
 
-### Fase 1 — Decode y audio
+### Fase 1 — Decode y audio (completada)
 
 - Decoder de vídeo a RGBA.
 - Parser ADTS y decoder AAC.
 - Resample y salida `cpal`.
+- Ventana mínima `egui`.
 - Prueba de sincronía de 5 minutos.
-- Medir CPU y memoria.
+- CPU y memoria medidos en debug.
+
+Resultados en `docs/PHASE1.md`.
 
 ### Fase 2 — UI
 

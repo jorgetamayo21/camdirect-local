@@ -5,7 +5,7 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 
 ## Estado
 
-Fase 0 completada: `cam-core` conecta directo, demuxea y decodifica vídeo + audio.
+Fase 1 completada: ventana mínima con vídeo, audio y sincronía por reloj de audio.
 La app final será Rust + egui + FFmpeg. Los prototipos Python/JS quedan como referencia.
 
 Objetivo v1 (Linux):
