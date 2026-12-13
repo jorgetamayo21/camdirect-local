@@ -260,86 +260,98 @@ impl App {
     }
 
     fn ptz_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("PTZ");
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(44.0);
-            self.axis_button(ui, "↑", Axis::Up);
-        });
-        ui.horizontal(|ui| {
-            self.axis_button(ui, "←", Axis::Left);
-            if ui
-                .add(egui::Button::new("■").min_size(egui::vec2(40.0, 32.0)))
-                .clicked()
-            {
-                self.stop_motion();
-                self.send_ptz(Command::Stop(self.ptz_speed));
-            }
-            self.axis_button(ui, "→", Axis::Right);
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(44.0);
-            self.axis_button(ui, "↓", Axis::Down);
-        });
+        ui.vertical(|ui| {
+            ui.heading("PTZ");
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                egui::Grid::new("ptz_cross")
+                    .spacing([4.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.allocate_space(egui::vec2(40.0, 34.0));
+                        self.axis_button(ui, "↑", Axis::Up);
+                        ui.allocate_space(egui::vec2(40.0, 34.0));
+                        ui.end_row();
 
-        ui.horizontal(|ui| {
-            if ui.button("Home").clicked() {
-                self.send_ptz(Command::Goto(0));
-            }
-            if ui.button("Auto").clicked() {
-                self.send_ptz(Command::Auto(self.ptz_speed));
-            }
-        });
-        ui.add(
-            egui::Slider::new(&mut self.ptz_speed, 1..=63)
-                .text("Velocidad")
-                .clamping(egui::SliderClamping::Always),
-        );
+                        self.axis_button(ui, "←", Axis::Left);
+                        let stop = ui
+                            .add(egui::Button::new("■").min_size(egui::vec2(40.0, 34.0)))
+                            .on_hover_text("Detener movimiento PTZ (no corta el vídeo)");
+                        if stop.clicked() {
+                            self.stop_motion();
+                            self.send_ptz(Command::Stop(self.ptz_speed));
+                        }
+                        self.axis_button(ui, "→", Axis::Right);
+                        ui.end_row();
 
-        if let Some(axis) = self.held_axis {
-            if ui.input(|input| input.pointer.primary_down()) {
-                let now = std::time::Instant::now();
-                let refresh = self.held_refresh.unwrap_or(now);
-                if now.duration_since(refresh) >= Duration::from_millis(700) {
-                    self.send_ptz(Command::Start(axis, self.ptz_speed));
-                    self.held_refresh = Some(now);
-                }
-            } else {
-                self.send_ptz(Command::Stop(self.ptz_speed));
-                self.held_axis = None;
-                self.held_refresh = None;
-            }
-        }
+                        ui.allocate_space(egui::vec2(40.0, 34.0));
+                        self.axis_button(ui, "↓", Axis::Down);
+                        ui.allocate_space(egui::vec2(40.0, 34.0));
+                        ui.end_row();
+                    });
+            });
+            ui.label(
+                egui::RichText::new("Mantené una flecha para mover; al soltar se detiene.").small(),
+            );
 
-        ui.separator();
-        ui.label("Presets");
-        let presets = self
-            .config
-            .as_ref()
-            .map(|config| config.presets.clone())
-            .unwrap_or_default();
-        if presets.is_empty() {
-            ui.label("Sin presets");
-        }
-        for preset in presets {
             ui.horizontal(|ui| {
-                let label = format!("{} {}", preset.number, preset.label);
-                ui.label(label);
-                if ui.small_button("Ir").clicked() {
-                    self.send_ptz(Command::Goto(preset.number));
+                if ui.button("Home").clicked() {
+                    self.send_ptz(Command::Goto(0));
                 }
-                if ui.small_button("Set").clicked() {
-                    self.send_ptz(Command::Set(preset.number));
-                }
-                if ui.small_button("Borrar").clicked() {
-                    self.send_ptz(Command::Clear(preset.number));
+                if ui.button("Auto").clicked() {
+                    self.send_ptz(Command::Auto(self.ptz_speed));
                 }
             });
-        }
+            ui.add(
+                egui::Slider::new(&mut self.ptz_speed, 1..=63)
+                    .text("Velocidad")
+                    .clamping(egui::SliderClamping::Always),
+            );
 
-        if let Some(error) = self.ptz.as_ref().and_then(|ptz| ptz.error()) {
-            ui.colored_label(egui::Color32::from_rgb(240, 100, 100), error);
-        }
+            if let Some(axis) = self.held_axis {
+                if ui.input(|input| input.pointer.primary_down()) {
+                    let now = std::time::Instant::now();
+                    let refresh = self.held_refresh.unwrap_or(now);
+                    if now.duration_since(refresh) >= Duration::from_millis(700) {
+                        self.send_ptz(Command::Start(axis, self.ptz_speed));
+                        self.held_refresh = Some(now);
+                    }
+                } else {
+                    self.send_ptz(Command::Stop(self.ptz_speed));
+                    self.held_axis = None;
+                    self.held_refresh = None;
+                }
+            }
+
+            ui.separator();
+            ui.label("Presets");
+            let presets = self
+                .config
+                .as_ref()
+                .map(|config| config.presets.clone())
+                .unwrap_or_default();
+            if presets.is_empty() {
+                ui.label("Sin presets");
+            }
+            for preset in presets {
+                ui.horizontal(|ui| {
+                    let label = format!("{} {}", preset.number, preset.label);
+                    ui.label(label);
+                    if ui.small_button("Ir").clicked() {
+                        self.send_ptz(Command::Goto(preset.number));
+                    }
+                    if ui.small_button("Set").clicked() {
+                        self.send_ptz(Command::Set(preset.number));
+                    }
+                    if ui.small_button("Borrar").clicked() {
+                        self.send_ptz(Command::Clear(preset.number));
+                    }
+                });
+            }
+
+            if let Some(error) = self.ptz.as_ref().and_then(|ptz| ptz.error()) {
+                ui.colored_label(egui::Color32::from_rgb(240, 100, 100), error);
+            }
+        });
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -520,16 +532,28 @@ impl eframe::App for App {
                 ui.add_space(6.0);
 
                 let available = ui.available_size();
-                let side_width = 230.0_f32.min((available.x * 0.45).max(160.0));
+                let side_width = 250.0_f32.min((available.x * 0.45).max(180.0));
                 let video_width = (available.x - side_width - 12.0).max(120.0);
                 ui.horizontal(|ui| {
-                    ui.allocate_ui(egui::vec2(video_width, available.y), |ui| {
-                        self.video_area(ui);
-                    });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(video_width, available.y),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            self.video_area(ui);
+                        },
+                    );
                     ui.separator();
-                    ui.allocate_ui(egui::vec2(side_width, available.y), |ui| {
-                        self.ptz_ui(ui);
-                    });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(side_width, available.y),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    self.ptz_ui(ui);
+                                });
+                        },
+                    );
                 });
             });
 

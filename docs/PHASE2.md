@@ -57,6 +57,13 @@ No versionar la configuración real.
 - Serialización TOML y guardado de archivo probados.
 - SD por defecto; HD disponible por selector.
 
+## Corrección UI
+
+- Panel PTZ en layout vertical con scroll.
+- Cruz 3x3: arriba, izquierda, stop, derecha, abajo.
+- Stop al centro con tooltip; no corta el vídeo.
+- Home, Auto, velocidad y presets debajo.
+
 ## Limitaciones
 
 - La reconexión no se probó cortando la cámara físicamente.
