@@ -1,6 +1,8 @@
 mod app;
 mod audio;
 mod pipeline;
+mod ptz_worker;
+mod settings;
 
 use eframe::egui;
 

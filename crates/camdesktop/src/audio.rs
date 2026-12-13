@@ -43,6 +43,11 @@ impl AudioClock {
         self.played_frames.fetch_add(frames, Ordering::Relaxed);
     }
 
+    fn reset(&self) {
+        self.base_pts_us.store(UNSET_PTS, Ordering::Relaxed);
+        self.played_frames.store(0, Ordering::Relaxed);
+    }
+
     pub fn pts_us(&self) -> Option<i64> {
         let base = self.base_pts_us.load(Ordering::Relaxed);
         if base == UNSET_PTS {
@@ -78,6 +83,12 @@ impl AudioSink {
         self.clock.mark_start(pts_us);
     }
 
+    pub fn reset(&self) {
+        let mut buffer = self.buffer.lock().unwrap_or_else(|err| err.into_inner());
+        buffer.clear();
+        self.clock.reset();
+    }
+
     pub fn push(&self, samples: &[f32]) {
         if samples.is_empty() {
             return;
@@ -105,11 +116,18 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    pub fn new() -> Result<Self> {
+    pub fn new(device_name: Option<&str>) -> Result<Self> {
         let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .context("sin dispositivo de audio por defecto")?;
+        let device = match device_name {
+            Some(name) => host
+                .output_devices()
+                .context("listar dispositivos de audio")?
+                .find(|device| device.name().ok().as_deref() == Some(name))
+                .with_context(|| format!("dispositivo de audio no encontrado: {name}"))?,
+            None => host
+                .default_output_device()
+                .context("sin dispositivo de audio por defecto")?,
+        };
         let supported = device
             .default_output_config()
             .context("sin configuración de audio por defecto")?;
@@ -171,6 +189,14 @@ impl AudioOutput {
             sink,
             _stream: stream,
         })
+    }
+}
+
+pub fn output_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    match host.output_devices() {
+        Ok(devices) => devices.filter_map(|device| device.name().ok()).collect(),
+        Err(_) => Vec::new(),
     }
 }
 

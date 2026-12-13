@@ -1,20 +1,31 @@
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use cam_core::config::CameraConfig;
+use cam_core::Axis;
 use eframe::egui;
 
-use crate::audio::AudioOutput;
+use crate::audio::{self, AudioOutput};
 use crate::pipeline::{Pipeline, VideoFrame};
+use crate::ptz_worker::{Command, PtzWorker};
+use crate::settings::{AppConfig, config_exists};
 
 pub struct App {
-    pipeline: Option<Pipeline>,
+    config: Option<AppConfig>,
+    draft: AppConfig,
+    settings_open: bool,
+    settings_error: Option<String>,
+    audio_devices: Vec<String>,
     audio: Option<AudioOutput>,
+    pipeline: Option<Pipeline>,
+    ptz: Option<PtzWorker>,
     queue: VecDeque<VideoFrame>,
     texture: Option<egui::TextureHandle>,
-    error: Option<String>,
+    generation: u64,
     note: Option<String>,
+    ptz_speed: u8,
+    held_axis: Option<Axis>,
+    held_refresh: Option<std::time::Instant>,
 }
 
 impl App {
@@ -23,51 +34,82 @@ impl App {
         if let Err(err) = ffmpeg_next::init() {
             eprintln!("ffmpeg: {err}");
         }
-        let env_path = std::env::var("CAM_ENV")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                PathBuf::from(home).join(".config/wifi_cam.env")
-            });
 
-        let (audio, note) = match AudioOutput::new() {
-            Ok(audio) => {
-                let format = audio.sink.format();
-                (
-                    Some(audio),
-                    Some(format!(
-                        "audio {} Hz {} ch",
-                        format.sample_rate, format.channels
-                    )),
-                )
-            }
-            Err(err) => {
-                eprintln!("audio: {err}");
-                (None, Some(format!("audio no disponible: {err}")))
-            }
+        let audio_devices = audio::output_devices();
+        let (loaded, load_error) = match AppConfig::load() {
+            Ok(config) => (config, None),
+            Err(err) => (None, Some(err.to_string())),
         };
+        let settings_open = !config_exists() || loaded.is_none();
+        let draft = loaded.clone().unwrap_or_else(AppConfig::default_value);
 
-        let (pipeline, error) = match CameraConfig::from_env_file(&env_path) {
-            Ok(config) => {
-                let sink = audio.as_ref().map(|value| value.sink.clone());
-                (Some(Pipeline::start(config, sink)), None)
-            }
-            Err(err) => (None, Some(format!("config: {err}"))),
-        };
-
-        Self {
-            pipeline,
-            audio,
+        let mut app = Self {
+            config: None,
+            draft,
+            settings_open,
+            settings_error: load_error,
+            audio_devices,
+            audio: None,
+            pipeline: None,
+            ptz: None,
             queue: VecDeque::new(),
             texture: None,
-            error,
-            note,
+            generation: 0,
+            note: None,
+            ptz_speed: 20,
+            held_axis: None,
+            held_refresh: None,
+        };
+        if let Some(config) = loaded {
+            app.start_runtime(config);
         }
+        app
+    }
+
+    fn start_runtime(&mut self, config: AppConfig) {
+        self.held_axis = None;
+        self.held_refresh = None;
+        self.pipeline = None;
+        self.ptz = None;
+        self.audio = None;
+        self.queue.clear();
+        self.texture = None;
+        self.generation = 0;
+
+        let (audio, note) = if config.audio_enabled {
+            match AudioOutput::new(config.audio_device.as_deref()) {
+                Ok(audio) => {
+                    let format = audio.sink.format();
+                    (
+                        Some(audio),
+                        Some(format!(
+                            "audio {} Hz {} ch",
+                            format.sample_rate, format.channels
+                        )),
+                    )
+                }
+                Err(err) => {
+                    eprintln!("audio: {err}");
+                    (None, Some(format!("audio no disponible: {err}")))
+                }
+            }
+        } else {
+            (None, Some("audio deshabilitado".to_string()))
+        };
+
+        let sink = audio.as_ref().map(|value| value.sink.clone());
+        self.pipeline = Some(Pipeline::start(config.camera.clone(), sink));
+        self.ptz = Some(PtzWorker::new(&config.camera));
+        self.ptz_speed = config.ptz_speed;
+        self.audio = audio;
+        self.note = note;
+        self.config = Some(config);
+        self.settings_error = None;
     }
 
     fn status(&self) -> String {
-        if let Some(error) = &self.error {
-            return error.clone();
+        if self.config.is_none() {
+            return "sin configuración".to_string();
         }
         if let Some(pipeline) = &self.pipeline {
             return pipeline
@@ -79,9 +121,62 @@ impl App {
         "iniciando".to_string()
     }
 
+    fn open_settings(&mut self) {
+        self.stop_motion();
+        self.draft = self.config.clone().unwrap_or_else(AppConfig::default_value);
+        self.audio_devices = audio::output_devices();
+        self.settings_error = None;
+        self.settings_open = true;
+    }
+
+    fn save_settings(&mut self) {
+        let config = self.draft.clone();
+        if let Err(err) = config.validate() {
+            self.settings_error = Some(err.to_string());
+            return;
+        }
+        if let Err(err) = config.save() {
+            self.settings_error = Some(err.to_string());
+            return;
+        }
+        self.start_runtime(config);
+        self.settings_open = false;
+    }
+
+    fn toggle_stream(&mut self) {
+        let Some(mut config) = self.config.clone() else {
+            return;
+        };
+        config.camera.stream = if config.camera.stream == 11 { 12 } else { 11 };
+        if let Err(err) = config.save() {
+            self.settings_error = Some(err.to_string());
+        } else {
+            self.start_runtime(config);
+        }
+    }
+
+    fn send_ptz(&self, command: Command) {
+        if let Some(ptz) = &self.ptz {
+            ptz.send(command);
+        }
+    }
+
+    fn stop_motion(&mut self) {
+        if self.held_axis.is_some() {
+            self.send_ptz(Command::Stop(self.ptz_speed));
+            self.held_axis = None;
+            self.held_refresh = None;
+        }
+    }
+
     fn pump(&mut self, ctx: &egui::Context) {
         let mut incoming = Vec::new();
         if let Some(pipeline) = &self.pipeline {
+            let generation = pipeline.generation.load(Ordering::Relaxed);
+            if generation != self.generation {
+                self.generation = generation;
+                self.queue.clear();
+            }
             while let Ok(frame) = pipeline.video_rx.try_recv() {
                 incoming.push(frame);
             }
@@ -96,7 +191,7 @@ impl App {
         let target = self
             .audio
             .as_ref()
-            .and_then(|audio| audio.sink.clock().pts_us());
+            .and_then(|value| value.sink.clock().pts_us());
         if let Some(target) = target {
             while self
                 .queue
@@ -132,6 +227,257 @@ impl App {
             }
         }
     }
+
+    fn video_area(&mut self, ui: &mut egui::Ui) {
+        if let Some(texture) = &self.texture {
+            let size = fit_size(ui.available_size(), 16.0 / 9.0);
+            ui.centered_and_justified(|ui| {
+                ui.add(egui::Image::new((texture.id(), size)));
+            });
+        } else {
+            let message = if self.config.is_some() {
+                "Conectando..."
+            } else {
+                "Configurá la cámara en Ajustes"
+            };
+            ui.centered_and_justified(|ui| {
+                ui.label(message);
+            });
+        }
+    }
+
+    fn axis_button(&mut self, ui: &mut egui::Ui, label: &str, axis: Axis) {
+        let response = ui.add(
+            egui::Button::new(label)
+                .min_size(egui::vec2(40.0, 32.0))
+                .sense(egui::Sense::click_and_drag()),
+        );
+        if response.is_pointer_button_down_on() && self.held_axis.is_none() {
+            self.send_ptz(Command::Start(axis, self.ptz_speed));
+            self.held_axis = Some(axis);
+            self.held_refresh = Some(std::time::Instant::now());
+        }
+    }
+
+    fn ptz_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("PTZ");
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(44.0);
+            self.axis_button(ui, "↑", Axis::Up);
+        });
+        ui.horizontal(|ui| {
+            self.axis_button(ui, "←", Axis::Left);
+            if ui
+                .add(egui::Button::new("■").min_size(egui::vec2(40.0, 32.0)))
+                .clicked()
+            {
+                self.stop_motion();
+                self.send_ptz(Command::Stop(self.ptz_speed));
+            }
+            self.axis_button(ui, "→", Axis::Right);
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(44.0);
+            self.axis_button(ui, "↓", Axis::Down);
+        });
+
+        ui.horizontal(|ui| {
+            if ui.button("Home").clicked() {
+                self.send_ptz(Command::Goto(0));
+            }
+            if ui.button("Auto").clicked() {
+                self.send_ptz(Command::Auto(self.ptz_speed));
+            }
+        });
+        ui.add(
+            egui::Slider::new(&mut self.ptz_speed, 1..=63)
+                .text("Velocidad")
+                .clamping(egui::SliderClamping::Always),
+        );
+
+        if let Some(axis) = self.held_axis {
+            if ui.input(|input| input.pointer.primary_down()) {
+                let now = std::time::Instant::now();
+                let refresh = self.held_refresh.unwrap_or(now);
+                if now.duration_since(refresh) >= Duration::from_millis(700) {
+                    self.send_ptz(Command::Start(axis, self.ptz_speed));
+                    self.held_refresh = Some(now);
+                }
+            } else {
+                self.send_ptz(Command::Stop(self.ptz_speed));
+                self.held_axis = None;
+                self.held_refresh = None;
+            }
+        }
+
+        ui.separator();
+        ui.label("Presets");
+        let presets = self
+            .config
+            .as_ref()
+            .map(|config| config.presets.clone())
+            .unwrap_or_default();
+        if presets.is_empty() {
+            ui.label("Sin presets");
+        }
+        for preset in presets {
+            ui.horizontal(|ui| {
+                let label = format!("{} {}", preset.number, preset.label);
+                ui.label(label);
+                if ui.small_button("Ir").clicked() {
+                    self.send_ptz(Command::Goto(preset.number));
+                }
+                if ui.small_button("Set").clicked() {
+                    self.send_ptz(Command::Set(preset.number));
+                }
+                if ui.small_button("Borrar").clicked() {
+                    self.send_ptz(Command::Clear(preset.number));
+                }
+            });
+        }
+
+        if let Some(error) = self.ptz.as_ref().and_then(|ptz| ptz.error()) {
+            ui.colored_label(egui::Color32::from_rgb(240, 100, 100), error);
+        }
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Ajustes")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                egui::Grid::new("camera_settings")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("IP");
+                        ui.text_edit_singleline(&mut self.draft.camera.host);
+                        ui.end_row();
+
+                        ui.label("Puerto");
+                        ui.add(egui::DragValue::new(&mut self.draft.camera.port).range(1..=65535));
+                        ui.end_row();
+
+                        ui.label("Usuario");
+                        ui.text_edit_singleline(&mut self.draft.camera.username);
+                        ui.end_row();
+
+                        ui.label("Contraseña");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.camera.password)
+                                .password(true),
+                        );
+                        ui.end_row();
+
+                        ui.label("Stream");
+                        egui::ComboBox::from_id_salt("stream")
+                            .selected_text(if self.draft.camera.stream == 11 {
+                                "HD 1280x720"
+                            } else {
+                                "SD 640x360"
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.draft.camera.stream,
+                                    12,
+                                    "SD 640x360",
+                                );
+                                ui.selectable_value(
+                                    &mut self.draft.camera.stream,
+                                    11,
+                                    "HD 1280x720",
+                                );
+                            });
+                        ui.end_row();
+
+                        ui.label("Audio");
+                        ui.checkbox(&mut self.draft.audio_enabled, "Habilitado");
+                        ui.end_row();
+
+                        ui.label("Dispositivo");
+                        let selected = self
+                            .draft
+                            .audio_device
+                            .clone()
+                            .unwrap_or_else(|| "Predeterminado".to_string());
+                        egui::ComboBox::from_id_salt("audio_device")
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.draft.audio_device,
+                                    None,
+                                    "Predeterminado",
+                                );
+                                for device in self.audio_devices.clone() {
+                                    ui.selectable_value(
+                                        &mut self.draft.audio_device,
+                                        Some(device.clone()),
+                                        device,
+                                    );
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label("Velocidad PTZ");
+                        ui.add(egui::Slider::new(&mut self.draft.ptz_speed, 1..=63));
+                        ui.end_row();
+                    });
+
+                ui.separator();
+                ui.label("Presets");
+                let mut remove = None;
+                for (index, preset) in self.draft.presets.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut preset.number).range(1..=255));
+                        ui.text_edit_singleline(&mut preset.label);
+                        if ui.small_button("×").clicked() {
+                            remove = Some(index);
+                        }
+                    });
+                }
+                if let Some(index) = remove {
+                    self.draft.presets.remove(index);
+                }
+                if ui.button("Agregar preset").clicked() {
+                    let next = (1..=255).find(|number| {
+                        !self
+                            .draft
+                            .presets
+                            .iter()
+                            .any(|preset| preset.number == *number)
+                    });
+                    if let Some(number) = next {
+                        self.draft.presets.push(crate::settings::Preset {
+                            number,
+                            label: format!("Preset {number}"),
+                        });
+                    }
+                }
+
+                if let Some(error) = &self.settings_error {
+                    ui.colored_label(egui::Color32::from_rgb(240, 100, 100), error);
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Guardar").clicked() {
+                        self.save_settings();
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        self.stop_motion();
+                        self.settings_open = false;
+                        self.settings_error = None;
+                    }
+                });
+            });
+        if !open {
+            self.stop_motion();
+            self.settings_open = false;
+        }
+    }
 }
 
 impl eframe::App for App {
@@ -151,24 +497,43 @@ impl eframe::App for App {
                         ui.separator();
                         ui.label(note);
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Ajustes").clicked() {
+                            self.open_settings();
+                        }
+                        let label = self
+                            .config
+                            .as_ref()
+                            .map(|config| {
+                                if config.camera.stream == 11 {
+                                    "HD 720p"
+                                } else {
+                                    "SD 360p"
+                                }
+                            })
+                            .unwrap_or("—");
+                        if ui.button(label).clicked() {
+                            self.toggle_stream();
+                        }
+                    });
                 });
+                ui.add_space(6.0);
 
                 let available = ui.available_size();
-                if let Some(texture) = &self.texture {
-                    let size = fit_size(available, 16.0 / 9.0);
-                    ui.centered_and_justified(|ui| {
-                        ui.add(egui::Image::new((texture.id(), size)));
+                let side_width = 230.0_f32.min((available.x * 0.45).max(160.0));
+                let video_width = (available.x - side_width - 12.0).max(120.0);
+                ui.horizontal(|ui| {
+                    ui.allocate_ui(egui::vec2(video_width, available.y), |ui| {
+                        self.video_area(ui);
                     });
-                } else {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(if self.error.is_some() {
-                            "Error de configuración"
-                        } else {
-                            "Conectando..."
-                        });
+                    ui.separator();
+                    ui.allocate_ui(egui::vec2(side_width, available.y), |ui| {
+                        self.ptz_ui(ui);
                     });
-                }
+                });
             });
+
+        self.settings_window(&ctx);
     }
 }
 

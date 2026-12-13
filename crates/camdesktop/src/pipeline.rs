@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use crate::audio::AudioSink;
 
 #[derive(Clone)]
 struct MediaPacket {
+    generation: u64,
     pts_us: i64,
     payload: Vec<u8>,
 }
@@ -30,6 +31,7 @@ pub struct VideoFrame {
 pub struct Pipeline {
     pub video_rx: Receiver<VideoFrame>,
     pub status: Arc<Mutex<String>>,
+    pub generation: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     _handles: Vec<JoinHandle<()>>,
 }
@@ -41,6 +43,7 @@ impl Pipeline {
         let (frame_tx, frame_rx) = bounded(8);
         let stop = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new("conectando".to_string()));
+        let generation = Arc::new(AtomicU64::new(0));
 
         let mut handles = Vec::new();
         handles.push(spawn_network(
@@ -49,6 +52,7 @@ impl Pipeline {
             video_tx,
             audio_tx,
             Arc::clone(&status),
+            Arc::clone(&generation),
         ));
         handles.push(spawn_video(
             video_rx,
@@ -68,6 +72,7 @@ impl Pipeline {
         Self {
             video_rx: frame_rx,
             status,
+            generation,
             stop,
             _handles: handles,
         }
@@ -92,40 +97,56 @@ fn spawn_network(
     video_tx: Sender<MediaPacket>,
     audio_tx: Sender<MediaPacket>,
     status: Arc<Mutex<String>>,
+    generation: Arc<AtomicU64>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
-        let mut stream = match CameraStream::open(&config) {
-            Ok(stream) => stream,
-            Err(err) => {
-                set_status(&status, format!("error: {err}"));
-                return;
-            }
-        };
-        set_status(&status, "en vivo");
-        let video_pt = stream.info.video_pt;
-        let audio_pt = stream.info.audio_pt;
-        let mut clock = RtpClock::new(1_000_000);
         while !stop.load(Ordering::Relaxed) {
-            let packet = match stream.recv() {
-                Ok(packet) => packet,
-                Err(err) => {
-                    set_status(&status, format!("desconectado: {err}"));
-                    return;
+            set_status(&status, "conectando");
+            match CameraStream::open(&config) {
+                Ok(mut stream) => {
+                    let current = generation.fetch_add(1, Ordering::Relaxed) + 1;
+                    set_status(&status, "en vivo");
+                    let video_pt = stream.info.video_pt;
+                    let audio_pt = stream.info.audio_pt;
+                    let mut clock = RtpClock::new(1_000_000);
+                    let mut disconnected = false;
+                    while !stop.load(Ordering::Relaxed) {
+                        let packet = match stream.recv() {
+                            Ok(packet) => packet,
+                            Err(err) => {
+                                set_status(&status, format!("reconectando: {err}"));
+                                disconnected = true;
+                                break;
+                            }
+                        };
+                        if packet.payload_type == video_pt {
+                            let media = MediaPacket {
+                                generation: current,
+                                pts_us: clock.pts_us(packet.timestamp),
+                                payload: packet.payload,
+                            };
+                            let _ = video_tx.send_timeout(media, Duration::from_millis(250));
+                        } else if Some(packet.payload_type) == audio_pt {
+                            let media = MediaPacket {
+                                generation: current,
+                                pts_us: clock.pts_us(packet.timestamp),
+                                payload: packet.payload,
+                            };
+                            let _ = audio_tx.send_timeout(media, Duration::from_millis(250));
+                        }
+                    }
+                    if !disconnected {
+                        break;
+                    }
                 }
-            };
-            if packet.payload_type == video_pt {
-                let media = MediaPacket {
-                    pts_us: clock.pts_us(packet.timestamp),
-                    payload: packet.payload,
-                };
-                let _ = video_tx.send_timeout(media, Duration::from_millis(250));
-            } else if Some(packet.payload_type) == audio_pt {
-                let media = MediaPacket {
-                    pts_us: clock.pts_us(packet.timestamp),
-                    payload: packet.payload,
-                };
-                let _ = audio_tx.send_timeout(media, Duration::from_millis(250));
+                Err(err) => {
+                    set_status(&status, format!("reconectando: {err}"));
+                }
             }
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            thread::sleep(Duration::from_secs(2));
         }
     })
 }
@@ -149,11 +170,9 @@ fn video_loop(
     stop: Arc<AtomicBool>,
     status: &Arc<Mutex<String>>,
 ) -> Result<()> {
-    let codec = decoder::find(codec::Id::H264).context("decoder H264 no disponible")?;
-    let mut context = codec::Context::new_with_codec(codec);
-    context.set_time_base((1, 1_000_000));
-    let mut decoder = context.decoder().video().context("abrir decoder H264")?;
+    let mut decoder = build_video_decoder()?;
     let mut scaler: Option<Scaler> = None;
+    let mut generation = 0_u64;
     let mut decoded = frame::Video::empty();
     let mut frames = 0_u64;
     let mut last_report = Instant::now();
@@ -165,6 +184,11 @@ fn video_loop(
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         };
+        if media.generation != generation {
+            generation = media.generation;
+            decoder = build_video_decoder()?;
+            scaler = None;
+        }
         let data = to_annexb(&media.payload);
         let mut packet = Packet::copy(data.as_ref());
         packet.set_pts(Some(media.pts_us));
@@ -228,6 +252,13 @@ fn video_loop(
     Ok(())
 }
 
+fn build_video_decoder() -> Result<decoder::Video> {
+    let codec = decoder::find(codec::Id::H264).context("decoder H264 no disponible")?;
+    let mut context = codec::Context::new_with_codec(codec);
+    context.set_time_base((1, 1_000_000));
+    context.decoder().video().context("abrir decoder H264")
+}
+
 struct Scaler {
     key: (format::Pixel, u32, u32),
     context: software::scaling::Context,
@@ -254,6 +285,7 @@ fn audio_loop(
 ) -> Result<()> {
     let mut decoder: Option<decoder::Audio> = None;
     let mut resampler: Option<Resampler> = None;
+    let mut generation = 0_u64;
     let mut decoded = frame::Audio::empty();
     let mut chunks = 0_u64;
     let mut samples_total = 0_u64;
@@ -266,6 +298,12 @@ fn audio_loop(
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         };
+        if media.generation != generation {
+            generation = media.generation;
+            decoder = None;
+            resampler = None;
+            sink.reset();
+        }
         let header = match AdtsHeader::parse(&media.payload) {
             Ok(header) => header,
             Err(err) => {

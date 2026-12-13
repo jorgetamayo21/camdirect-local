@@ -192,13 +192,15 @@ Resultados en `docs/SPIKE.md`.
 
 Resultados en `docs/PHASE1.md`.
 
-### Fase 2 — UI
+### Fase 2 — UI y PTZ (completada)
 
 - Ventana `egui` con vídeo.
-- Ventana de ajustes.
-- PTZ y presets.
-- Reconexión y estados.
-- Pantalla completa y mute.
+- Ventana de ajustes y persistencia.
+- PTZ con watchdog y presets.
+- Selector HD/SD.
+- Reconexión con generación de stream.
+
+Resultados en `docs/PHASE2.md`.
 
 ### Fase 3 — Empaquetado
 

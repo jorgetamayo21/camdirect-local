@@ -5,8 +5,8 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 
 ## Estado
 
-Fase 1 completada: ventana mínima con vídeo, audio y sincronía por reloj de audio.
-La app final será Rust + egui + FFmpeg. Los prototipos Python/JS quedan como referencia.
+Fase 2 completada: ajustes, PTZ, presets, HD/SD y reconexión.
+La app es Rust + egui + FFmpeg. Los prototipos Python/JS quedan como referencia.
 
 Objetivo v1 (Linux):
 

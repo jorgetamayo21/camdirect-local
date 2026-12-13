@@ -18,5 +18,7 @@ cpal = "0.15.3"
 crossbeam-channel = "0.5"
 eframe = "0.38"
 ffmpeg-next = "9.1"
+serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+toml = "0.8"
 ureq = "2"
