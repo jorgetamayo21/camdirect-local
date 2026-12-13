@@ -1,0 +1,74 @@
+# CamDirect Local
+
+Cliente de escritorio local para cámaras EseeCloud/JUAN con API HTTP compatible.
+La app conecta directo a la cámara: sin nube, sin host y sin servidor.
+
+## Estado
+
+Repositorio en fase de organización. La app final será Rust + egui + FFmpeg.
+Los prototipos Python/JS ya funcionan y quedan como referencia.
+
+Objetivo v1 (Linux):
+
+- Ver vídeo H.264 con audio AAC.
+- Mover la cámara por PTZ.
+- Guardar y usar presets.
+- Ventana de ajustes.
+- App autocontenida, sin `ffplay` externo.
+
+## Estructura
+
+```text
+crates/cam-core/       protocolo, red, demux, PTS, PTZ
+crates/camdesktop/     app de escritorio
+docs/                  plan, protocolo, investigación, seguridad
+packaging/             FFmpeg LGPL, AppImage
+prototypes/python/     scripts Python/JS de referencia
+assets/                iconos e imágenes
+scripts/               helpers de desarrollo
+```
+
+## Prototipos
+
+Requieren `~/.config/wifi_cam.env` con `CAM_USER` y `CAM_PASS`.
+
+```bash
+./prototypes/python/watch.sh
+./prototypes/python/watch.sh --stream 11
+./prototypes/python/ptz.sh up
+./prototypes/python/snapshot.sh
+```
+
+El visor HLS con host queda como prototipo opcional:
+
+```bash
+./prototypes/python/live.sh
+```
+
+No es necesario para la app final.
+
+## Desarrollo
+
+```bash
+cargo check
+./scripts/check.sh
+```
+
+La app todavía no implementa la cámara. El plan está en `docs/PLAN.md`.
+
+## Seguridad
+
+- No versionar credenciales, capturas, HAR, PCAP ni vídeo.
+- La contraseña de la cámara vive fuera del repo, en `~/.config/wifi_cam.env` (600).
+- Config futura de la app: `~/.config/camdirect-local/config.toml` (600).
+
+Ver `SECURITY.md`.
+
+## Licencia
+
+MIT para el código de CamDirect Local.
+
+Terceros:
+
+- FFmpeg: LGPL, enlazado dinámicamente en la distribución.
+- hls.js: Apache-2.0, solo en prototipos.

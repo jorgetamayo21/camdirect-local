@@ -1,0 +1,14 @@
+[package]
+name = "camdesktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CamDirect Local desktop application"
+
+[[bin]]
+name = "camdirect-local"
+path = "src/main.rs"
+
+[dependencies]
+cam-core = { path = "../cam-core" }

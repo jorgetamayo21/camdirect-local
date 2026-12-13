@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Cámara WiFi</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #0b0d10;
+    color: #e6e8eb;
+    font: 16px/1.4 system-ui, sans-serif;
+  }
+  main { width: min(100vw, 1100px); padding: 16px; }
+  h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 12px; color: #9aa4b2; }
+  .player { position: relative; background: #000; border-radius: 10px; overflow: hidden; }
+  video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+  button {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    padding: 14px 22px;
+    border: 0;
+    border-radius: 999px;
+    background: #3b82f6;
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #2563eb; }
+  #status { margin: 10px 2px 0; color: #9aa4b2; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cámara WiFi — vivo</h1>
+  <div class="player">
+    <video id="video" controls playsinline></video>
+    <button id="play" type="button">Reproducir</button>
+  </div>
+  <p id="status" aria-live="polite">Iniciando…</p>
+</main>
+<script src="/vendor/hls.min.js"></script>
+<script>
+const video = document.getElementById('video');
+const playBtn = document.getElementById('play');
+const statusEl = document.getElementById('status');
+const src = '/hls/live.m3u8';
+let hls = null;
+let retryTimer = null;
+
+function setStatus(text) {
+  statusEl.textContent = text;
+}
+
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(attach, 2000);
+}
+
+function attach() {
+  clearTimeout(retryTimer);
+  if (hls) {
+    hls.destroy();
+    hls = null;
+  }
+  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = src;
+    setStatus('Esperando señal…');
+    video.addEventListener('loadedmetadata', () => setStatus('Listo'), { once: true });
+    video.addEventListener('error', () => { setStatus('Esperando señal…'); scheduleRetry(); }, { once: true });
+    return;
+  }
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({
+      liveSyncDurationCount: 1,
+      liveMaxLatencyDurationCount: 3,
+      lowLatencyMode: false,
+    });
+    hls.loadSource(src);
+    hls.attachMedia(video);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => setStatus('Listo'));
+    hls.on(Hls.Events.ERROR, (_event, data) => {
+      if (!data.fatal) return;
+      setStatus('Esperando señal…');
+      scheduleRetry();
+    });
+    return;
+  }
+  setStatus('Este navegador no soporta HLS');
+}
+
+playBtn.addEventListener('click', async () => {
+  video.muted = false;
+  try {
+    await video.play();
+    playBtn.hidden = true;
+    setStatus('En vivo');
+  } catch (err) {
+    setStatus('No se pudo reproducir: ' + err.message);
+  }
+});
+
+video.addEventListener('playing', () => {
+  playBtn.hidden = true;
+  setStatus('En vivo');
+});
+video.addEventListener('waiting', () => setStatus('Cargando…'));
+
+attach();
+</script>
+</body>
+</html>

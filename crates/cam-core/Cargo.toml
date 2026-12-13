@@ -1,0 +1,9 @@
+[package]
+name = "cam-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core protocol client for local EseeCloud-style cameras"
+
+[dependencies]
