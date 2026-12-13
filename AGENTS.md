@@ -305,7 +305,8 @@ La cámara expone los CGI Hi3510 locales por HTTP Basic `admin:<device_password>
 - `-speed` va de 1 a 63. `-act=auto` inicia crucero horizontal.
 - Mismo `ptzctrl.cgi` acepta `zoomin`, `zoomout`, `focusin`, `focusout`, `iris_o`, `iris_c`, `aux1`,
   `aux2`; dependen del hardware y este modelo probablemente rechaza lentes.
-- Home es el preset 0 (`preset.cgi?-act=goto&-number=0`). No hay diagonales nativas: emular
+- Home es el preset 0 (`preset.cgi?-act=goto&-number=0`); la app no lo expone y usa presets 1–8.
+  No hay diagonales nativas: emular
   alternando pulsos de dos ejes.
 - `/custom/OEM` reporta `ptzHorizontal=true`, `ptzVertical=false`, ángulos H=270/V=90. El
   `ptzVertical=false` es engañoso: `down` funciona igual.

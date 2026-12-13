@@ -58,7 +58,7 @@ GET /cgi-bin/hi3510/preset.cgi?-act=goto|set&-number=0..255[&-status=1|0]
 
 - `step=1`: pulso con auto-stop.
 - `step=0`: continuo; requiere `stop`.
-- Home: preset 0.
+- Home: preset 0. La app no lo expone; usa presets 1–8.
 - `-act=auto`: crucero horizontal.
 - Acciones de lente/auxiliares: `zoomin`, `zoomout`, `focusin`, `focusout`,
   `iris_o`, `iris_c`, `aux1`, `aux2`; dependen del hardware.

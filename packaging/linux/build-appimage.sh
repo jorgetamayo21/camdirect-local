@@ -11,6 +11,7 @@ APPDIR="$HERE/AppDir"
 DIST="$HERE/dist"
 TOOLS="$HERE/tools"
 APPIMAGETOOL="$TOOLS/appimagetool-x86_64.AppImage"
+OUT="${OUT:-$DIST/CamDirectLocal-$VERSION-x86_64.AppImage}"
 
 if [[ ! -f "$FFMPEG_PREFIX/lib/libavcodec.so" ]]; then
   echo "Falta FFmpeg LGPL en $FFMPEG_PREFIX. Ejecutá packaging/ffmpeg/build-lgpl.sh" >&2
@@ -60,6 +61,5 @@ if [[ ! -x "$APPIMAGETOOL" ]]; then
   chmod +x "$APPIMAGETOOL"
 fi
 
-OUT="$DIST/CamDirectLocal-$VERSION-x86_64.AppImage"
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "$OUT"
 echo "AppImage: $OUT"

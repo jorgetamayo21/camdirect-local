@@ -293,14 +293,16 @@ impl App {
                 egui::RichText::new("Mantené una flecha para mover; al soltar se detiene.").small(),
             );
 
-            ui.horizontal(|ui| {
-                if ui.button("Home").clicked() {
-                    self.send_ptz(Command::Goto(0));
-                }
-                if ui.button("Auto").clicked() {
-                    self.send_ptz(Command::Auto(self.ptz_speed));
-                }
-            });
+            if ui
+                .add_sized(
+                    [ui.available_width(), 28.0],
+                    egui::Button::new("Giro continuo"),
+                )
+                .on_hover_text("Giro horizontal continuo; se detiene con ■")
+                .clicked()
+            {
+                self.send_ptz(Command::Auto(self.ptz_speed));
+            }
             ui.add(
                 egui::Slider::new(&mut self.ptz_speed, 1..=63)
                     .text("Velocidad")

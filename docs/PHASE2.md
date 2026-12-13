@@ -15,11 +15,11 @@ Fecha: 2026-12-13
 - PTZ:
   - Flechas con movimiento continuo y stop al soltar.
   - Watchdog: stop automático si no hay refresco en 2 s.
-  - Stop, Home y Auto.
+  - Stop y Giro continuo.
   - Velocidad 1–63.
 - Presets:
   - Ir, guardar y borrar.
-  - Home = preset 0.
+  - Presets 1–8; Home de la cámara no se expone.
 - Selector rápido SD/HD en la barra superior.
 - Reconexión automática:
   - Backoff de 2 s.
@@ -62,7 +62,7 @@ No versionar la configuración real.
 - Panel PTZ en layout vertical con scroll.
 - Cruz 3x3: arriba, izquierda, stop, derecha, abajo.
 - Stop al centro con tooltip; no corta el vídeo.
-- Home, Auto, velocidad y presets debajo.
+- Giro continuo, velocidad y presets debajo.
 
 ## Limitaciones
 

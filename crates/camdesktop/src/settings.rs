@@ -100,7 +100,7 @@ impl AppConfig {
         let mut seen = std::collections::HashSet::new();
         for preset in &self.presets {
             if preset.number == 0 {
-                bail!("el preset 0 es home");
+                bail!("usá presets 1–255");
             }
             if !seen.insert(preset.number) {
                 bail!("preset duplicado: {}", preset.number);

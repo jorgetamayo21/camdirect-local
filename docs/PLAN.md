@@ -97,12 +97,12 @@ El núcleo queda reusable para Android/Android TV en una fase posterior.
 
 - Flechas: pulso corto con auto-stop.
 - Mantener presionado: movimiento continuo y `stop` al soltar.
-- Stop, Home y Auto.
+- Stop y Giro continuo.
 - Slider de velocidad 1–63.
 - Presets:
   - Número, etiqueta y estado.
   - Guardar, ir y borrar.
-  - Home = preset 0.
+  - Presets 1–8; Home no se expone.
   - Etiquetas guardadas en la configuración local.
 
 ### Audio y vídeo
