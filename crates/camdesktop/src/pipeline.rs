@@ -20,12 +20,13 @@ const FAILURE_LIMIT: u32 = 2;
 #[derive(Clone)]
 struct MediaPacket {
     generation: u64,
+    received_at: Instant,
     pts_us: i64,
     payload: Vec<u8>,
 }
 
 pub struct VideoFrame {
-    pub pts_us: i64,
+    pub received_at: Instant,
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
@@ -155,6 +156,7 @@ fn spawn_network(
                         if packet.payload_type == video_pt {
                             let media = MediaPacket {
                                 generation: current,
+                                received_at: Instant::now(),
                                 pts_us: clock.pts_us(packet.timestamp),
                                 payload: packet.payload,
                             };
@@ -162,6 +164,7 @@ fn spawn_network(
                         } else if Some(packet.payload_type) == audio_pt {
                             let media = MediaPacket {
                                 generation: current,
+                                received_at: Instant::now(),
                                 pts_us: clock.pts_us(packet.timestamp),
                                 payload: packet.payload,
                             };
@@ -279,7 +282,7 @@ fn video_loop(
                         pixels.extend_from_slice(&data[start..start + width * 4]);
                     }
                     let frame = VideoFrame {
-                        pts_us: decoded.timestamp().unwrap_or(media.pts_us),
+                        received_at: media.received_at,
                         width: width as u32,
                         height: height as u32,
                         rgba: pixels,
@@ -350,6 +353,13 @@ fn audio_loop(
             decoder = None;
             resampler = None;
             sink.reset();
+        }
+        if let Some(played_pts) = sink.clock().pts_us() {
+            let lag = media.pts_us.saturating_sub(played_pts);
+            if lag > 500_000 {
+                eprintln!("audio: resync lag_ms={}", lag / 1000);
+                sink.resync(media.pts_us);
+            }
         }
         let header = match AdtsHeader::parse(&media.payload) {
             Ok(header) => header,

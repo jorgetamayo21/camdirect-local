@@ -89,6 +89,13 @@ impl AudioSink {
         self.clock.reset();
     }
 
+    pub fn resync(&self, pts_us: i64) {
+        let mut buffer = self.buffer.lock().unwrap_or_else(|err| err.into_inner());
+        buffer.clear();
+        self.clock.reset();
+        self.clock.mark_start(pts_us);
+    }
+
     pub fn push(&self, samples: &[f32]) {
         if samples.is_empty() {
             return;

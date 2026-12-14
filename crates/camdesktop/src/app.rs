@@ -42,8 +42,9 @@ pub struct App {
     held_axis: Option<Axis>,
     held_refresh: Option<std::time::Instant>,
     held_source: Option<HoldSource>,
-    last_audio_pts: Option<i64>,
-    last_audio_change: Instant,
+    last_display_age_ms: u128,
+    displayed_frames: u64,
+    last_display_report: Instant,
 }
 
 impl App {
@@ -78,8 +79,9 @@ impl App {
             held_axis: None,
             held_refresh: None,
             held_source: None,
-            last_audio_pts: None,
-            last_audio_change: Instant::now(),
+            last_display_age_ms: 0,
+            displayed_frames: 0,
+            last_display_report: Instant::now(),
         };
         if let Some(config) = loaded {
             app.start_runtime(config);
@@ -97,8 +99,9 @@ impl App {
         self.queue.clear();
         self.texture = None;
         self.generation = 0;
-        self.last_audio_pts = None;
-        self.last_audio_change = Instant::now();
+        self.last_display_age_ms = 0;
+        self.displayed_frames = 0;
+        self.last_display_report = Instant::now();
 
         let (audio, note) = if config.audio_enabled {
             match AudioOutput::new(config.audio_device.as_deref()) {
@@ -226,36 +229,23 @@ impl App {
             }
         }
 
-        let now = Instant::now();
-        let audio_target = self
-            .audio
-            .as_ref()
-            .and_then(|value| value.sink.clock().pts_us());
-        if audio_target != self.last_audio_pts {
-            self.last_audio_pts = audio_target;
-            self.last_audio_change = now;
-        }
-        let target = audio_target
-            .filter(|_| now.duration_since(self.last_audio_change) <= Duration::from_secs(1));
-        if let Some(target) = target {
-            while self
-                .queue
-                .front()
-                .map(|frame| frame.pts_us.saturating_add(200_000) < target)
-                .unwrap_or(false)
-            {
-                self.queue.pop_front();
-            }
-            let index = self
-                .queue
-                .iter()
-                .rposition(|frame| frame.pts_us <= target.saturating_add(80_000));
-            if let Some(frame) = index.and_then(|index| self.queue.remove(index)) {
-                self.set_frame(ctx, frame);
-            }
-        } else if let Some(frame) = self.queue.pop_back() {
+        if let Some(frame) = self.queue.pop_back() {
             self.queue.clear();
+            self.last_display_age_ms = frame.received_at.elapsed().as_millis();
+            self.displayed_frames = self.displayed_frames.saturating_add(1);
             self.set_frame(ctx, frame);
+        }
+
+        if self.last_display_report.elapsed() >= Duration::from_secs(5) {
+            let seconds = self.last_display_report.elapsed().as_secs_f64();
+            eprintln!(
+                "display: fps={:.1} age_ms={} queue={}",
+                self.displayed_frames as f64 / seconds.max(0.001),
+                self.last_display_age_ms,
+                self.queue.len()
+            );
+            self.displayed_frames = 0;
+            self.last_display_report = Instant::now();
         }
     }
 

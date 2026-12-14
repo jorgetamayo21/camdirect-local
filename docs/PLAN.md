@@ -214,7 +214,7 @@ Resultados en `docs/PHASE3.md`.
 
 - Watchdog de media y fallback HD→SD.
 - Cierre limpio de pipeline.
-- Buffer de audio reducido y watchdog de reloj.
+- Vídeo en vivo con prioridad de latencia y resync de audio.
 - Pendiente: 30 minutos continuos, apagar/encender cámara, PTZ/presets.
 
 ### Fase 5 — Windows
