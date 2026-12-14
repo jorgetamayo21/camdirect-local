@@ -33,3 +33,4 @@ snapshots/
 *.AppDir/
 /packaging/ffmpeg/work/
 /packaging/linux/tools/
+.tickets/
