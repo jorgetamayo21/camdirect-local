@@ -6,6 +6,7 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 ## Estado
 
 Fase 3 completada: AppImage autocontenida con FFmpeg LGPL.
+Estabilidad HD en curso: watchdog, fallback a Substream y cierre limpio.
 La app es Rust + egui + FFmpeg, con PTZ por mouse y flechas del teclado. Los prototipos
 Python/JS quedan como referencia.
 

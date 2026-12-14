@@ -14,6 +14,9 @@ use ffmpeg_next::{ChannelLayout, Packet, codec, decoder, format, frame, software
 
 use crate::audio::AudioSink;
 
+const MEDIA_TIMEOUT: Duration = Duration::from_secs(4);
+const FAILURE_LIMIT: u32 = 2;
+
 #[derive(Clone)]
 struct MediaPacket {
     generation: u64,
@@ -30,10 +33,11 @@ pub struct VideoFrame {
 
 pub struct Pipeline {
     pub video_rx: Receiver<VideoFrame>,
+    pub fallback_rx: Receiver<()>,
     pub status: Arc<Mutex<String>>,
     pub generation: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
-    _handles: Vec<JoinHandle<()>>,
+    handles: Option<Vec<JoinHandle<()>>>,
 }
 
 impl Pipeline {
@@ -41,6 +45,7 @@ impl Pipeline {
         let (video_tx, video_rx) = bounded(64);
         let (audio_tx, audio_rx) = bounded(64);
         let (frame_tx, frame_rx) = bounded(8);
+        let (fallback_tx, fallback_rx) = bounded(1);
         let stop = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new("conectando".to_string()));
         let generation = Arc::new(AtomicU64::new(0));
@@ -53,6 +58,7 @@ impl Pipeline {
             audio_tx,
             Arc::clone(&status),
             Arc::clone(&generation),
+            fallback_tx,
         ));
         handles.push(spawn_video(
             video_rx,
@@ -71,17 +77,27 @@ impl Pipeline {
 
         Self {
             video_rx: frame_rx,
+            fallback_rx,
             status,
             generation,
             stop,
-            _handles: handles,
+            handles: Some(handles),
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handles) = self.handles.take() {
+            for handle in handles {
+                let _ = handle.join();
+            }
         }
     }
 }
 
 impl Drop for Pipeline {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.shutdown();
     }
 }
 
@@ -98,10 +114,13 @@ fn spawn_network(
     audio_tx: Sender<MediaPacket>,
     status: Arc<Mutex<String>>,
     generation: Arc<AtomicU64>,
+    fallback_tx: Sender<()>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let mut failures = 0_u32;
         while !stop.load(Ordering::Relaxed) {
             set_status(&status, "conectando");
+            let media_seen;
             match CameraStream::open(&config) {
                 Ok(mut stream) => {
                     let current = generation.fetch_add(1, Ordering::Relaxed) + 1;
@@ -109,8 +128,16 @@ fn spawn_network(
                     let video_pt = stream.info.video_pt;
                     let audio_pt = stream.info.audio_pt;
                     let mut clock = RtpClock::new(1_000_000);
+                    let mut last_media = Instant::now();
+                    let mut got_media = false;
                     let mut disconnected = false;
                     while !stop.load(Ordering::Relaxed) {
+                        if last_media.elapsed() >= MEDIA_TIMEOUT {
+                            eprintln!("stream: sin datos, reconectando");
+                            set_status(&status, "sin datos: reconectando");
+                            disconnected = true;
+                            break;
+                        }
                         let packet = match stream.recv() {
                             Ok(packet) => packet,
                             Err(err) => {
@@ -119,6 +146,12 @@ fn spawn_network(
                                 break;
                             }
                         };
+                        let is_media = packet.payload_type == video_pt
+                            || Some(packet.payload_type) == audio_pt;
+                        if is_media {
+                            last_media = Instant::now();
+                            got_media = true;
+                        }
                         if packet.payload_type == video_pt {
                             let media = MediaPacket {
                                 generation: current,
@@ -135,13 +168,27 @@ fn spawn_network(
                             let _ = audio_tx.send_timeout(media, Duration::from_millis(250));
                         }
                     }
+                    media_seen = got_media;
                     if !disconnected {
                         break;
                     }
                 }
                 Err(err) => {
                     set_status(&status, format!("reconectando: {err}"));
+                    media_seen = false;
                 }
+            }
+
+            if media_seen {
+                failures = 0;
+            } else {
+                failures = failures.saturating_add(1);
+            }
+            if failures >= FAILURE_LIMIT && config.stream == 11 {
+                eprintln!("stream: Principal inestable, cambiando a Substream");
+                set_status(&status, "Principal inestable: cambiando a Substream");
+                let _ = fallback_tx.try_send(());
+                return;
             }
             if stop.load(Ordering::Relaxed) {
                 break;

@@ -138,7 +138,7 @@ impl AudioOutput {
             bail!("canales de audio no soportados: {channels}");
         }
         let sample_rate = config.sample_rate.0;
-        let max_samples = sample_rate as usize * usize::from(channels);
+        let max_samples = (sample_rate as usize * usize::from(channels) / 2).max(1);
         let buffer = Arc::new(Mutex::new(VecDeque::with_capacity(max_samples)));
         let clock = Arc::new(AudioClock::new(sample_rate));
         let sink = AudioSink {

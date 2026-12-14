@@ -16,7 +16,7 @@ pub struct CameraStream {
 impl CameraStream {
     pub fn open(config: &CameraConfig) -> Result<Self> {
         let agent = ureq::AgentBuilder::new()
-            .timeout_read(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(4))
             .build();
         let response = agent
             .get(&config.stream_url())

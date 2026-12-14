@@ -80,7 +80,7 @@ El núcleo queda reusable para Android/Android TV en una fase posterior.
 - Pantalla completa.
 - Estado: conectando / en vivo / reconectando / error.
 - Mute.
-- Selector HD/SD.
+- Selector Principal/Substream.
 
 ### Ventana de ajustes
 
@@ -197,7 +197,7 @@ Resultados en `docs/PHASE1.md`.
 - Ventana `egui` con vídeo.
 - Ventana de ajustes y persistencia.
 - PTZ con watchdog y presets.
-- Selector HD/SD.
+- Selector Principal/Substream.
 - Reconexión con generación de stream.
 
 Resultados en `docs/PHASE2.md`.
@@ -210,13 +210,12 @@ Resultados en `docs/PHASE2.md`.
 
 Resultados en `docs/PHASE3.md`.
 
-### Fase 4 — Validación
+### Fase 4 — Validación (en curso)
 
-- 30 minutos continuos.
-- Apagar y encender la cámara.
-- Cambio HD/SD.
-- PTZ y presets.
-- Verificar que no hay procesos externos ni puertos abiertos.
+- Watchdog de media y fallback HD→SD.
+- Cierre limpio de pipeline.
+- Buffer de audio reducido y watchdog de reloj.
+- Pendiente: 30 minutos continuos, apagar/encender cámara, PTZ/presets.
 
 ### Fase 5 — Windows
 

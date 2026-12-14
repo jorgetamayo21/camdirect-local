@@ -6,7 +6,7 @@ Fecha: 2026-12-13
 
 - Ventana de ajustes:
   - IP, puerto, usuario y contraseña.
-  - Stream SD/HD.
+  - Stream Substream/Principal.
   - Audio on/off y dispositivo de salida.
   - Velocidad PTZ por defecto.
   - Alta, edición y borrado de presets.
@@ -21,7 +21,7 @@ Fecha: 2026-12-13
 - Presets:
   - Ir, guardar y borrar.
   - Presets 1–8; Home de la cámara no se expone.
-- Selector rápido SD/HD en la barra superior.
+- Selector rápido Substream/Principal en la barra superior.
 - Reconexión automática:
   - Backoff de 2 s.
   - Generación de stream para resetear decoder, resampler, reloj de audio y cola de vídeo.
@@ -56,7 +56,7 @@ No versionar la configuración real.
 - `PtzClient` Rust contra la cámara: `stop` respondió OK.
 - App release: vídeo + audio + ajustes + PTZ visibles.
 - Serialización TOML y guardado de archivo probados.
-- SD por defecto; HD disponible por selector.
+- Substream por defecto; Principal disponible por selector.
 
 ## Corrección UI
 

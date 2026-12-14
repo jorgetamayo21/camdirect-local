@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cam_core::Axis;
 use eframe::egui;
@@ -42,6 +42,8 @@ pub struct App {
     held_axis: Option<Axis>,
     held_refresh: Option<std::time::Instant>,
     held_source: Option<HoldSource>,
+    last_audio_pts: Option<i64>,
+    last_audio_change: Instant,
 }
 
 impl App {
@@ -76,6 +78,8 @@ impl App {
             held_axis: None,
             held_refresh: None,
             held_source: None,
+            last_audio_pts: None,
+            last_audio_change: Instant::now(),
         };
         if let Some(config) = loaded {
             app.start_runtime(config);
@@ -93,6 +97,8 @@ impl App {
         self.queue.clear();
         self.texture = None;
         self.generation = 0;
+        self.last_audio_pts = None;
+        self.last_audio_change = Instant::now();
 
         let (audio, note) = if config.audio_enabled {
             match AudioOutput::new(config.audio_device.as_deref()) {
@@ -190,15 +196,28 @@ impl App {
 
     fn pump(&mut self, ctx: &egui::Context) {
         let mut incoming = Vec::new();
+        let mut fallback = false;
         if let Some(pipeline) = &self.pipeline {
             let generation = pipeline.generation.load(Ordering::Relaxed);
             if generation != self.generation {
                 self.generation = generation;
                 self.queue.clear();
             }
+            while pipeline.fallback_rx.try_recv().is_ok() {
+                fallback = true;
+            }
             while let Ok(frame) = pipeline.video_rx.try_recv() {
                 incoming.push(frame);
             }
+        }
+        if fallback
+            && let Some(mut config) = self.config.clone()
+            && config.camera.stream == 11
+        {
+            config.camera.stream = 12;
+            self.start_runtime(config);
+            self.note = Some("Principal inestable: usando Substream".to_string());
+            return;
         }
         for frame in incoming {
             self.queue.push_back(frame);
@@ -207,10 +226,17 @@ impl App {
             }
         }
 
-        let target = self
+        let now = Instant::now();
+        let audio_target = self
             .audio
             .as_ref()
             .and_then(|value| value.sink.clock().pts_us());
+        if audio_target != self.last_audio_pts {
+            self.last_audio_pts = audio_target;
+            self.last_audio_change = now;
+        }
+        let target = audio_target
+            .filter(|_| now.duration_since(self.last_audio_change) <= Duration::from_secs(1));
         if let Some(target) = target {
             while self
                 .queue
@@ -436,20 +462,20 @@ impl App {
                         ui.label("Stream");
                         egui::ComboBox::from_id_salt("stream")
                             .selected_text(if self.draft.camera.stream == 11 {
-                                "HD 1280x720"
+                                "Principal 1280x720"
                             } else {
-                                "SD 640x360"
+                                "Substream 640x360"
                             })
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut self.draft.camera.stream,
                                     12,
-                                    "SD 640x360",
+                                    "Substream 640x360",
                                 );
                                 ui.selectable_value(
                                     &mut self.draft.camera.stream,
                                     11,
-                                    "HD 1280x720",
+                                    "Principal 1280x720",
                                 );
                             });
                         ui.end_row();
@@ -565,9 +591,9 @@ impl eframe::App for App {
                             .as_ref()
                             .map(|config| {
                                 if config.camera.stream == 11 {
-                                    "HD 720p"
+                                    "Principal 720p"
                                 } else {
-                                    "SD 360p"
+                                    "Substream 360p"
                                 }
                             })
                             .unwrap_or("—");

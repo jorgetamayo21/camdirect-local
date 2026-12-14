@@ -262,7 +262,8 @@ manual del portal, no el env.
   HD/SD y reconexión.
 - `cargo run -p camdesktop --example probe`: spike Fase 0; conecta directo, demuxea y decodifica
   100 frames de vídeo y audio. Requiere FFmpeg 9 dev y `~/.config/wifi_cam.env`.
-- Resultados en `docs/SPIKE.md`, `docs/PHASE1.md`, `docs/PHASE2.md` y `docs/PHASE3.md`;
+- Resultados en `docs/SPIKE.md`, `docs/PHASE1.md`, `docs/PHASE2.md`, `docs/PHASE3.md` y
+  `docs/PHASE4.md`;
   tests con `./scripts/check.sh`.
 - Empaquetado: `packaging/ffmpeg/build-lgpl.sh` + `packaging/linux/build-appimage.sh`.
   AppImage en `packaging/linux/dist/`.
