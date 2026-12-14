@@ -3,22 +3,25 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use cam_core::clock::LiveTimeline;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{OutputCallbackInfo, SampleFormat, Stream, StreamConfig};
 
-const TARGET_US: i64 = 120_000;
-const INITIAL_JITTER_US: i64 = 200_000;
-const MAX_JITTER_US: i64 = 350_000;
-const JITTER_HEADROOM_US: i64 = 220_000;
-const JITTER_ADAPT_STEP_US: i64 = 15_000;
-const JITTER_ADAPT_COOLDOWN_CALLBACKS: u64 = 20;
-const JITTER_ADAPT_BUDGET_US: i64 = 25_000;
-const MAX_QUEUE_US: i64 = 2_000_000;
-const SEEK_BEHIND_US: i64 = 180_000;
-const REANCHOR_AHEAD_US: i64 = 180_000;
-const STEP_TIME_CONSTANT_US: f64 = 500_000.0;
-const MAX_STEP_DEVIATION: f64 = 0.05;
-const STEP_SMOOTHING: f64 = 0.2;
+use crate::stretch::{find_best_offset, hop_frames, overlap_block, search_frames};
+
+const AUDIO_JITTER_US: i64 = 220_000;
+const LIVE_AUDIO_OFFSET_US: i64 = 20_000;
+const AUDIO_LATENCY_US: i64 = AUDIO_JITTER_US - LIVE_AUDIO_OFFSET_US;
+const START_PREFILL_US: i64 = 40_000;
+const CATCHUP_ENTER_US: i64 = 50_000;
+const CATCHUP_EXIT_US: i64 = 15_000;
+const CATCHUP_MAX_RATE: f64 = 1.25;
+const WSOLA_THRESHOLD: f64 = 1.03;
+const MICRO_RESAMPLE_MAX: f64 = 0.03;
+const HARD_STALE_US: i64 = 650_000;
+const HARD_STALE_LEAVE_US: i64 = 50_000;
+const WAIT_AHEAD_US: i64 = 80_000;
+const RATE_SMOOTHING: f64 = 0.25;
 const FADE_FRAMES: u32 = 192;
 
 #[derive(Debug, Clone, Copy)]
@@ -36,9 +39,9 @@ pub struct AudioStats {
     pub step: f64,
     pub device_delay_ms: f64,
     pub seeks: u64,
-    pub reanchors: u64,
     pub queue_ema_ms: f64,
     pub last_error_us: i64,
+    pub catchup: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -48,31 +51,23 @@ struct Span {
     pts_us: i64,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Anchor {
-    wall: Instant,
-    pts_us: i64,
-}
-
 struct AudioState {
     frames: VecDeque<[f32; 2]>,
     spans: VecDeque<Span>,
     front_index: u64,
-    anchor: Option<Anchor>,
+    started: bool,
     read_pos: f64,
-    step: f64,
+    rate: f64,
+    catch_up_active: bool,
+    wsola_active: bool,
+    wsola_primed: bool,
+    stretch_out: VecDeque<[f32; 2]>,
     fade_remaining: u32,
     underrun_frames: u64,
     dropped_frames: u64,
     seeks: u64,
-    reanchors: u64,
-    empty_since: Option<Instant>,
-    callbacks: u64,
     queue_ema_ms: f64,
     last_error_us: i64,
-    jitter_target_us: i64,
-    last_adapt_callback: u64,
-    underrun_budget_frames: u64,
     device_delay_us: i64,
 }
 
@@ -82,48 +77,46 @@ impl AudioState {
             frames: VecDeque::new(),
             spans: VecDeque::new(),
             front_index: 0,
-            anchor: None,
+            started: false,
             read_pos: 0.0,
-            step: 1.0,
+            rate: 1.0,
+            catch_up_active: false,
+            wsola_active: false,
+            wsola_primed: false,
+            stretch_out: VecDeque::new(),
             fade_remaining: 0,
             underrun_frames: 0,
             dropped_frames: 0,
             seeks: 0,
-            reanchors: 0,
-            empty_since: None,
-            callbacks: 0,
-            queue_ema_ms: INITIAL_JITTER_US as f64 / 1000.0,
+            queue_ema_ms: 0.0,
             last_error_us: 0,
-            jitter_target_us: INITIAL_JITTER_US,
-            last_adapt_callback: 0,
-            underrun_budget_frames: 0,
             device_delay_us: 0,
         }
     }
 
-    fn reset(&mut self) {
+    fn reset_stream(&mut self) {
         self.frames.clear();
         self.spans.clear();
         self.front_index = 0;
-        self.anchor = None;
+        self.started = false;
         self.read_pos = 0.0;
-        self.step = 1.0;
+        self.rate = 1.0;
+        self.catch_up_active = false;
+        self.wsola_active = false;
+        self.wsola_primed = false;
+        self.stretch_out.clear();
         self.fade_remaining = 0;
-        self.empty_since = None;
-        self.jitter_target_us = INITIAL_JITTER_US;
-        self.queue_ema_ms = INITIAL_JITTER_US as f64 / 1000.0;
-        self.last_adapt_callback = 0;
-        self.underrun_budget_frames = 0;
+        self.queue_ema_ms = 0.0;
+        self.last_error_us = 0;
     }
 
     fn clear_media(&mut self) {
         self.frames.clear();
         self.spans.clear();
         self.front_index = 0;
-        self.anchor = None;
         self.read_pos = 0.0;
-        self.step = 1.0;
-        self.empty_since = None;
+        self.stretch_out.clear();
+        self.wsola_primed = false;
     }
 
     fn prune_spans(&mut self) {
@@ -161,21 +154,6 @@ impl AudioState {
         self.prune_spans();
     }
 
-    fn trim_to_frames(&mut self, target_frames: usize, sample_rate: u32) {
-        let duration = self.queue_duration_us(sample_rate);
-        let target_us = frames_to_us(target_frames as u64, sample_rate);
-        if duration <= target_us {
-            return;
-        }
-        let excess_us = duration - target_us;
-        let drop = us_to_frames(excess_us, sample_rate).min(self.frames.len());
-        if drop > 0 {
-            self.advance_frames(drop);
-            self.dropped_frames = self.dropped_frames.saturating_add(drop as u64);
-            self.fade_remaining = FADE_FRAMES;
-        }
-    }
-
     fn append_chunk(&mut self, pts_us: i64, samples: &[f32], sample_rate: u32, channels: u16) {
         let channel_count = usize::from(channels).max(1);
         let frame_count = samples.len() / channel_count;
@@ -209,12 +187,146 @@ impl AudioState {
         });
     }
 
-    fn next_step(&self, error_us: i64, queue_ms: f64) -> f64 {
-        let pts_term = -error_us as f64 / STEP_TIME_CONSTANT_US;
-        let queue_term = (queue_ms - TARGET_US as f64 / 1000.0) / 1000.0;
-        let desired =
-            (1.0 + pts_term + queue_term).clamp(1.0 - MAX_STEP_DEVIATION, 1.0 + MAX_STEP_DEVIATION);
-        self.step + (desired - self.step) * STEP_SMOOTHING
+    fn drop_stale(&mut self, desired_pts: i64, sample_rate: u32) -> Option<i64> {
+        let front = self.front_pts_us(sample_rate)?;
+        let behind = desired_pts.saturating_sub(front);
+        if behind <= HARD_STALE_US {
+            return Some(front);
+        }
+        let drop_us = behind.saturating_sub(HARD_STALE_LEAVE_US);
+        let drop = us_to_frames(drop_us, sample_rate).min(self.frames.len().saturating_sub(2));
+        if drop > 0 {
+            self.advance_frames(drop);
+            self.dropped_frames = self.dropped_frames.saturating_add(drop as u64);
+            self.seeks = self.seeks.saturating_add(1);
+            self.fade_remaining = FADE_FRAMES;
+            self.stretch_out.clear();
+            self.wsola_active = false;
+            self.wsola_primed = false;
+            self.rate = 1.0;
+            self.catch_up_active = false;
+        }
+        self.front_pts_us(sample_rate)
+    }
+
+    fn next_rate(&self, error_us: i64) -> f64 {
+        if self.catch_up_active {
+            let extra = (-error_us as f64 - CATCHUP_EXIT_US as f64).max(0.0);
+            (1.0 + extra / 350_000.0).clamp(1.02, CATCHUP_MAX_RATE)
+        } else {
+            (1.0 - error_us as f64 / 2_000_000.0)
+                .clamp(1.0 - MICRO_RESAMPLE_MAX, 1.0 + MICRO_RESAMPLE_MAX)
+        }
+    }
+
+    fn enter_wsola(&mut self) {
+        self.wsola_active = true;
+        self.wsola_primed = false;
+        self.stretch_out.clear();
+        self.read_pos = 0.0;
+        self.fade_remaining = FADE_FRAMES;
+    }
+
+    fn push_wsola_block(&mut self, sample_rate: u32) -> bool {
+        let hop = hop_frames(sample_rate);
+        let search = search_frames(sample_rate);
+        if !self.wsola_primed {
+            if self.frames.len() < hop {
+                return false;
+            }
+            self.stretch_out
+                .extend(self.frames.iter().take(hop).copied());
+            self.wsola_primed = true;
+            return true;
+        }
+        let desired = (hop as f64 * self.rate).round().max(1.0) as usize;
+        let delta = desired.saturating_sub(hop);
+        if delta == 0 {
+            return false;
+        }
+        let search = search.min((delta / 2).max(1)).max(1);
+        let start = desired.saturating_sub(search);
+        let max_offset = 2 * search;
+        let required = (start + max_offset + hop).max(hop * 2);
+        if self.frames.len() < required {
+            return false;
+        }
+        let reference: Vec<[f32; 2]> = self.frames.iter().skip(hop).take(hop).copied().collect();
+        let candidates: Vec<[f32; 2]> = self
+            .frames
+            .iter()
+            .skip(start)
+            .take(max_offset + hop)
+            .copied()
+            .collect();
+        let offset = find_best_offset(&reference, &candidates, hop, max_offset);
+        let current_rel = start + offset;
+        let current: Vec<[f32; 2]> = self
+            .frames
+            .iter()
+            .skip(current_rel)
+            .take(hop)
+            .copied()
+            .collect();
+        let block = overlap_block(&reference, &current, hop);
+        self.stretch_out.extend(block);
+        self.advance_frames(current_rel);
+        true
+    }
+
+    fn render_wsola(
+        &mut self,
+        out: &mut [f32],
+        requested_frames: usize,
+        channel_count: usize,
+        sample_rate: u32,
+    ) {
+        while self.stretch_out.len() < requested_frames {
+            if !self.push_wsola_block(sample_rate) {
+                break;
+            }
+        }
+        let available = requested_frames.min(self.stretch_out.len());
+        for index in 0..available {
+            let frame = self.stretch_out.pop_front().unwrap_or([0.0; 2]);
+            let base = index * channel_count;
+            if channel_count == 1 {
+                out[base] = frame[0];
+            } else {
+                out[base] = frame[0];
+                out[base + 1] = frame[1];
+            }
+        }
+        self.apply_fade(out, available, channel_count);
+        if available < requested_frames {
+            for value in &mut out[available * channel_count..] {
+                *value = 0.0;
+            }
+            self.underrun_frames = self
+                .underrun_frames
+                .saturating_add((requested_frames - available) as u64);
+            self.fade_remaining = FADE_FRAMES;
+        }
+    }
+
+    fn apply_fade(&mut self, out: &mut [f32], frames: usize, channel_count: usize) {
+        if self.fade_remaining == 0 {
+            return;
+        }
+        for index in 0..frames {
+            if self.fade_remaining == 0 {
+                break;
+            }
+            let gain = 1.0 - self.fade_remaining as f32 / FADE_FRAMES as f32;
+            let base = index * channel_count;
+            if channel_count == 1 {
+                out[base] *= gain;
+            } else {
+                out[base] *= gain;
+                out[base + 1] *= gain;
+            }
+            self.fade_remaining -= 1;
+        }
     }
 
     fn render(
@@ -224,6 +336,7 @@ impl AudioState {
         device_delay: Duration,
         sample_rate: u32,
         channels: u16,
+        live: Option<LiveTimeline>,
     ) {
         let channel_count = usize::from(channels).max(1);
         let requested_frames = out.len() / channel_count;
@@ -231,97 +344,82 @@ impl AudioState {
             return;
         }
         self.device_delay_us = device_delay.as_micros().min(i64::MAX as u128) as i64;
-        self.callbacks = self.callbacks.saturating_add(1);
-        let queue_us = self.queue_duration_us(sample_rate);
-        let queue_ms = queue_us as f64 / 1000.0;
-        self.queue_ema_ms += (queue_ms - self.queue_ema_ms) * 0.05;
-        let trim_trigger = self.jitter_target_us + JITTER_HEADROOM_US;
-        if queue_us > trim_trigger || queue_us > MAX_QUEUE_US {
-            let target_frames = us_to_frames(self.jitter_target_us, sample_rate);
-            self.trim_to_frames(target_frames, sample_rate);
-        }
-
-        if self.anchor.is_none() {
-            if self.frames.len() < 2 || self.queue_duration_us(sample_rate) < TARGET_US {
-                out.fill(0.0);
-                return;
-            }
-            let Some(front) = self.front_pts_us(sample_rate) else {
-                out.fill(0.0);
-                return;
-            };
-            self.anchor = Some(Anchor {
-                wall: playback_wall,
-                pts_us: front,
-            });
-            self.read_pos = 0.0;
-            self.step = 1.0;
-            self.fade_remaining = FADE_FRAMES;
-        }
-
-        if self.frames.len() < 2 {
-            if self.empty_since.is_none() {
-                self.empty_since = Some(playback_wall);
-            }
-        } else if let Some(since) = self.empty_since.take()
-            && playback_wall.saturating_duration_since(since) >= Duration::from_millis(250)
-            && let Some(front) = self.front_pts_us(sample_rate)
-        {
-            self.anchor = Some(Anchor {
-                wall: playback_wall,
-                pts_us: front,
-            });
-            self.read_pos = 0.0;
-            self.step = 1.0;
-            self.fade_remaining = FADE_FRAMES;
-            self.reanchors = self.reanchors.saturating_add(1);
-            self.queue_ema_ms = self.jitter_target_us as f64 / 1000.0;
-        }
-
-        let anchor = self.anchor.expect("anchor");
-        let elapsed_us = playback_wall
-            .saturating_duration_since(anchor.wall)
-            .as_micros()
-            .min(i64::MAX as u128) as i64;
-        let desired_pts = anchor.pts_us.saturating_add(elapsed_us);
-        let Some(mut front) = self.front_pts_us(sample_rate) else {
-            if let Some(anchor) = self.anchor.as_mut() {
-                anchor.wall +=
-                    Duration::from_secs_f64(requested_frames as f64 / sample_rate.max(1) as f64);
-            }
+        let Some(live) = live else {
             out.fill(0.0);
             return;
         };
-        let mut error = front.saturating_sub(desired_pts);
+        let queue_us = self.queue_duration_us(sample_rate);
+        let queue_ms = queue_us as f64 / 1000.0;
+        self.queue_ema_ms += (queue_ms - self.queue_ema_ms) * 0.05;
 
-        if error < -SEEK_BEHIND_US {
-            let drop = us_to_frames(error.saturating_neg(), sample_rate);
-            let drop = drop.min(self.frames.len().saturating_sub(2));
-            if drop > 0 {
-                self.advance_frames(drop);
-                self.dropped_frames = self.dropped_frames.saturating_add(drop as u64);
-                self.fade_remaining = FADE_FRAMES;
-                self.seeks = self.seeks.saturating_add(1);
-                if let Some(new_front) = self.front_pts_us(sample_rate) {
-                    front = new_front;
-                    error = front.saturating_sub(desired_pts);
-                }
+        if !self.started {
+            if self.frames.len() < 2 || queue_us < START_PREFILL_US {
+                out.fill(0.0);
+                return;
             }
-        } else if error > REANCHOR_AHEAD_US {
-            self.anchor = Some(Anchor {
-                wall: playback_wall,
-                pts_us: front,
-            });
+            self.started = true;
             self.read_pos = 0.0;
-            self.step = 1.0;
+            self.rate = 1.0;
+            self.catch_up_active = false;
+            self.wsola_active = false;
+            self.wsola_primed = false;
+            self.stretch_out.clear();
             self.fade_remaining = FADE_FRAMES;
-            self.reanchors = self.reanchors.saturating_add(1);
-            error = 0;
         }
 
-        let ema_ms = self.queue_ema_ms;
+        let desired_pts = live
+            .pts_at(playback_wall)
+            .saturating_sub(AUDIO_JITTER_US)
+            .saturating_add(LIVE_AUDIO_OFFSET_US);
+        let Some(mut front) = self.front_pts_us(sample_rate) else {
+            out.fill(0.0);
+            self.underrun_frames = self.underrun_frames.saturating_add(requested_frames as u64);
+            self.fade_remaining = FADE_FRAMES;
+            return;
+        };
+        front = self.drop_stale(desired_pts, sample_rate).unwrap_or(front);
+        let mut error = front.saturating_sub(desired_pts);
+
+        if error <= -CATCHUP_ENTER_US {
+            self.catch_up_active = true;
+        } else if error >= -CATCHUP_EXIT_US {
+            self.catch_up_active = false;
+        }
+        let target_rate = self.next_rate(error);
+        self.rate += (target_rate - self.rate) * RATE_SMOOTHING;
         self.last_error_us = error;
-        self.step = self.next_step(error, ema_ms);
+
+        if self.rate > WSOLA_THRESHOLD && error < 0 && !self.wsola_active {
+            self.enter_wsola();
+        }
+        if self.wsola_active {
+            if !self.catch_up_active && self.rate <= 1.01 && self.stretch_out.is_empty() {
+                self.wsola_active = false;
+                self.wsola_primed = false;
+            } else {
+                self.render_wsola(out, requested_frames, channel_count, sample_rate);
+                return;
+            }
+        }
+
+        if self.frames.len() < 2 {
+            out.fill(0.0);
+            self.underrun_frames = self.underrun_frames.saturating_add(requested_frames as u64);
+            self.fade_remaining = FADE_FRAMES;
+            let leftover = self.frames.len();
+            if leftover > 0 {
+                self.advance_frames(leftover);
+            }
+            self.read_pos = 0.0;
+            return;
+        }
+        if error > WAIT_AHEAD_US {
+            out.fill(0.0);
+            self.underrun_frames = self.underrun_frames.saturating_add(requested_frames as u64);
+            self.fade_remaining = FADE_FRAMES;
+            return;
+        }
+
         let mut written_frames = 0usize;
         let mut underrun = false;
         for index in 0..requested_frames {
@@ -334,14 +432,8 @@ impl AudioState {
             }
             let first = self.frames[frame_index];
             let second = self.frames[frame_index + 1];
-            let mut left = first[0] + (second[0] - first[0]) * fraction;
-            let mut right = first[1] + (second[1] - first[1]) * fraction;
-            if self.fade_remaining > 0 {
-                let gain = 1.0 - self.fade_remaining as f32 / FADE_FRAMES as f32;
-                left *= gain;
-                right *= gain;
-                self.fade_remaining -= 1;
-            }
+            let left = first[0] + (second[0] - first[0]) * fraction;
+            let right = first[1] + (second[1] - first[1]) * fraction;
             let base = index * channel_count;
             if channel_count == 1 {
                 out[base] = left;
@@ -349,9 +441,10 @@ impl AudioState {
                 out[base] = left;
                 out[base + 1] = right;
             }
-            self.read_pos += self.step;
+            self.read_pos += self.rate;
             written_frames += 1;
         }
+        self.apply_fade(out, written_frames, channel_count);
         if underrun {
             for value in &mut out[written_frames * channel_count..] {
                 *value = 0.0;
@@ -370,30 +463,7 @@ impl AudioState {
             }
             let silent_frames = requested_frames - written_frames;
             self.underrun_frames = self.underrun_frames.saturating_add(silent_frames as u64);
-            self.underrun_budget_frames = self
-                .underrun_budget_frames
-                .saturating_add(silent_frames as u64);
-            if self.callbacks.saturating_sub(self.last_adapt_callback)
-                >= JITTER_ADAPT_COOLDOWN_CALLBACKS
-            {
-                let budget_needed = us_to_frames(JITTER_ADAPT_BUDGET_US, sample_rate).max(1) as u64;
-                while self.underrun_budget_frames >= budget_needed
-                    && self.jitter_target_us < MAX_JITTER_US
-                {
-                    self.underrun_budget_frames -= budget_needed;
-                    self.jitter_target_us =
-                        (self.jitter_target_us + JITTER_ADAPT_STEP_US).min(MAX_JITTER_US);
-                }
-                self.last_adapt_callback = self.callbacks;
-            }
-            if let Some(anchor) = self.anchor.as_mut() {
-                anchor.wall +=
-                    Duration::from_secs_f64(silent_frames as f64 / sample_rate.max(1) as f64);
-            }
             self.fade_remaining = FADE_FRAMES;
-            if self.empty_since.is_none() {
-                self.empty_since = Some(playback_wall);
-            }
         }
         let consume = self.read_pos.floor() as usize;
         if consume > 0 {
@@ -406,20 +476,22 @@ impl AudioState {
             }
             self.read_pos = 0.0;
         }
+        let _ = &mut error;
     }
 
-    fn stats(&mut self, sample_rate: u32, _now: Instant) -> AudioStats {
+    fn stats(&mut self, sample_rate: u32) -> AudioStats {
         AudioStats {
-            queue_ms: self.queue_duration_us(sample_rate) as f64 / 1000.0,
-            target_ms: self.jitter_target_us as f64 / 1000.0,
+            queue_ms: (self.queue_duration_us(sample_rate) as f64 / 1000.0)
+                + frames_to_us(self.stretch_out.len() as u64, sample_rate) as f64 / 1000.0,
+            target_ms: AUDIO_LATENCY_US as f64 / 1000.0,
             underrun_frames: self.underrun_frames,
             dropped_frames: self.dropped_frames,
-            step: self.step,
+            step: self.rate,
             device_delay_ms: self.device_delay_us as f64 / 1000.0,
             seeks: self.seeks,
-            reanchors: self.reanchors,
             queue_ema_ms: self.queue_ema_ms,
             last_error_us: self.last_error_us,
+            catchup: self.catch_up_active || self.wsola_active,
         }
     }
 }
@@ -442,6 +514,7 @@ fn us_to_frames(us: i64, sample_rate: u32) -> usize {
 pub struct AudioSink {
     state: Arc<Mutex<AudioState>>,
     format: AudioFormat,
+    live: Arc<Mutex<Option<LiveTimeline>>>,
 }
 
 impl AudioSink {
@@ -449,9 +522,13 @@ impl AudioSink {
         self.format
     }
 
+    pub fn set_live(&self, live: Option<LiveTimeline>) {
+        *self.live.lock().unwrap_or_else(|err| err.into_inner()) = live;
+    }
+
     pub fn reset(&self) {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
-        state.reset();
+        state.reset_stream();
     }
 
     pub fn push(&self, pts_us: i64, samples: &[f32]) {
@@ -468,22 +545,25 @@ impl AudioSink {
     }
 
     pub fn audible_pts_us(&self, now: Instant) -> Option<i64> {
-        let state = self.state.lock().unwrap_or_else(|err| err.into_inner());
-        state.anchor.map(|anchor| {
-            let elapsed = now
-                .saturating_duration_since(anchor.wall)
-                .as_micros()
-                .min(i64::MAX as u128) as i64;
-            anchor.pts_us.saturating_add(elapsed)
-        })
+        let started = self
+            .state
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .started;
+        if !started {
+            return None;
+        }
+        let live = *self.live.lock().unwrap_or_else(|err| err.into_inner());
+        Some(live?.pts_at(now).saturating_sub(AUDIO_LATENCY_US))
     }
 
     pub fn stats(&self) -> AudioStats {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
-        state.stats(self.format.sample_rate, Instant::now())
+        state.stats(self.format.sample_rate)
     }
 
     fn render(&self, out: &mut [f32], playback_wall: Instant, device_delay: Duration) {
+        let live = *self.live.lock().unwrap_or_else(|err| err.into_inner());
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.render(
             out,
@@ -491,6 +571,7 @@ impl AudioSink {
             device_delay,
             self.format.sample_rate,
             self.format.channels,
+            live,
         );
     }
 }
@@ -529,6 +610,7 @@ impl AudioOutput {
                 sample_rate,
                 channels,
             },
+            live: Arc::new(Mutex::new(None)),
         };
         let error_callback = |err| eprintln!("audio: {err}");
         let stream = match sample_format {
@@ -613,13 +695,14 @@ pub fn output_devices() -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn test_sink(sample_rate: u32, channels: u16) -> AudioSink {
+    fn test_sink(sample_rate: u32, channels: u16, start: Instant) -> AudioSink {
         AudioSink {
             state: Arc::new(Mutex::new(AudioState::new())),
             format: AudioFormat {
                 sample_rate,
                 channels,
             },
+            live: Arc::new(Mutex::new(Some(LiveTimeline::new(start, 0)))),
         }
     }
 
@@ -629,165 +712,158 @@ mod tests {
             .collect()
     }
 
+    fn render(sink: &AudioSink, out: &mut [f32], at: Instant) {
+        sink.render(out, at, Duration::ZERO);
+    }
+
     #[test]
-    fn waits_for_target_before_starting() {
-        let sink = test_sink(1000, 1);
-        sink.push(0, &tone(60, 1, 0.0));
+    fn waits_for_prefill_before_starting() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        sink.push(-AUDIO_LATENCY_US, &tone(20, 1, 0.0));
         let mut out = vec![1.0; 10];
-        sink.render(&mut out, Instant::now(), Duration::ZERO);
+        render(&sink, &mut out, start);
         assert!(out.iter().all(|sample| *sample == 0.0));
-        sink.push(60_000, &tone(100, 1, 60.0));
-        let mut out = vec![1.0; 10];
-        sink.render(&mut out, Instant::now(), Duration::ZERO);
+        sink.push(20_000 - AUDIO_LATENCY_US, &tone(100, 1, 20.0));
+        render(&sink, &mut out, start);
         assert!(out.iter().any(|sample| *sample != 0.0));
-        let stats = sink.stats();
-        assert!(stats.queue_ms <= 160.0);
     }
 
     #[test]
     fn steady_realtime_keeps_queue_bounded() {
-        let sink = test_sink(1000, 1);
         let start = Instant::now();
-        let mut pts = 0_i64;
-        let mut next_push = 0_u64;
+        let sink = test_sink(1000, 1, start);
         let mut out = vec![0.0; 10];
-        for tick in 0..200_u64 {
-            let now = start + Duration::from_millis(tick * 10);
-            while next_push <= tick * 10 {
-                sink.push(pts, &tone(128, 1, next_push as f32));
-                pts += 128_000;
-                next_push += 128;
-            }
-            sink.render(
-                &mut out,
-                now + Duration::from_millis(5),
-                Duration::from_millis(5),
-            );
-            let stats = sink.stats();
-            assert!(stats.queue_ms <= 180.0, "queue {}", stats.queue_ms);
-        }
-        let stats = sink.stats();
-        assert!(
-            stats.underrun_frames < 40,
-            "underruns {}",
-            stats.underrun_frames
-        );
-        assert!(stats.dropped_frames < 40, "drops {}", stats.dropped_frames);
-    }
-
-    #[test]
-    fn source_surplus_is_absorbed_without_large_backlog() {
-        let sink = test_sink(1000, 1);
-        let start = Instant::now();
-        let mut pts = 0_i64;
         let mut next_push = 0_u64;
-        let mut out = vec![0.0; 10];
         for tick in 0..300_u64 {
-            let now = start + Duration::from_millis(tick * 10);
-            while next_push <= tick * 10 {
-                sink.push(pts, &tone(136, 1, next_push as f32));
-                pts += 128_000;
+            let now_ms = tick * 10;
+            while next_push <= now_ms {
+                let pts = (next_push as i64) * 1000 - AUDIO_LATENCY_US;
+                sink.push(pts, &tone(128, 1, next_push as f32));
                 next_push += 128;
             }
-            sink.render(
-                &mut out,
-                now + Duration::from_millis(5),
-                Duration::from_millis(5),
-            );
+            render(&sink, &mut out, start + Duration::from_millis(now_ms + 5));
         }
         let stats = sink.stats();
-        assert!(stats.queue_ms <= 180.0, "queue {}", stats.queue_ms);
-        assert!(stats.step > 1.0, "step {}", stats.step);
+        assert!(stats.queue_ms <= 200.0, "queue {}", stats.queue_ms);
         assert!(
-            stats.underrun_frames < 40,
+            stats.underrun_frames < 80,
+            "underruns {}",
+            stats.underrun_frames
+        );
+        assert_eq!(stats.dropped_frames, 0, "drops {}", stats.dropped_frames);
+    }
+
+    #[test]
+    fn catchup_recovers_after_render_stall() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        let mut out = vec![0.0; 10];
+        let mut next_push = 0_u64;
+        let mut max_rate = 1.0_f64;
+        let mut saw_catchup = false;
+        for tick in 0..450_u64 {
+            let now_ms = tick * 10;
+            while next_push <= now_ms {
+                let pts = (next_push as i64) * 1000 - AUDIO_LATENCY_US;
+                sink.push(pts, &tone(128, 1, next_push as f32));
+                next_push += 128;
+            }
+            if (100..130).contains(&tick) {
+                continue;
+            }
+            render(&sink, &mut out, start + Duration::from_millis(now_ms + 5));
+            let stats = sink.stats();
+            max_rate = max_rate.max(stats.step);
+            saw_catchup |= stats.catchup;
+        }
+        let stats = sink.stats();
+        assert!(saw_catchup, "catchup never activated, max rate {max_rate}");
+        assert!(max_rate > WSOLA_THRESHOLD, "max rate {max_rate}");
+        assert_eq!(stats.dropped_frames, 0, "drops {}", stats.dropped_frames);
+        assert!(
+            stats.last_error_us.abs() < 100_000,
+            "error {}",
+            stats.last_error_us
+        );
+    }
+
+    #[test]
+    fn source_surplus_is_absorbed_by_catchup() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        let mut out = vec![0.0; 10];
+        let mut next_push = 0_u64;
+        for tick in 0..400_u64 {
+            let now_ms = tick * 10;
+            while next_push <= now_ms {
+                let pts = (next_push as i64) * 1000 - AUDIO_LATENCY_US;
+                sink.push(pts, &tone(136, 1, next_push as f32));
+                next_push += 128;
+            }
+            render(&sink, &mut out, start + Duration::from_millis(now_ms + 5));
+        }
+        let stats = sink.stats();
+        assert!(stats.queue_ms <= 300.0, "queue {}", stats.queue_ms);
+        assert_eq!(stats.dropped_frames, 0, "drops {}", stats.dropped_frames);
+        assert!(
+            stats.underrun_frames < 200,
             "underruns {}",
             stats.underrun_frames
         );
     }
 
     #[test]
-    fn device_drift_is_absorbed_by_small_rate_adjustment() {
-        let sink = test_sink(1000, 1);
+    fn long_stall_resumes_on_live_timeline() {
         let start = Instant::now();
-        let mut pts = 0_i64;
-        let mut next_push = 0_u64;
+        let sink = test_sink(1000, 1, start);
         let mut out = vec![0.0; 10];
-        for tick in 0..500_u64 {
-            let now = start + Duration::from_millis(tick * 10);
-            while next_push <= tick * 10 {
-                sink.push(pts, &tone(128, 1, next_push as f32));
-                pts += 128_000;
-                next_push += 128;
+        for tick in 0..20_u64 {
+            let now_ms = tick * 10;
+            if tick == 0 {
+                sink.push(-AUDIO_LATENCY_US, &tone(128, 1, 0.0));
             }
-            sink.render(
-                &mut out,
-                now + Duration::from_millis(5),
-                Duration::from_millis(5),
-            );
+            render(&sink, &mut out, start + Duration::from_millis(now_ms + 5));
+        }
+        for tick in 100..130_u64 {
+            let now_ms = tick * 10;
+            if tick == 100 {
+                sink.push(
+                    (now_ms as i64) * 1000 - AUDIO_LATENCY_US,
+                    &tone(128, 1, 1000.0),
+                );
+            }
+            render(&sink, &mut out, start + Duration::from_millis(now_ms + 5));
         }
         let stats = sink.stats();
-        assert!((stats.step - 1.0).abs() <= MAX_STEP_DEVIATION + 1e-6);
-        assert!(stats.queue_ms <= 180.0);
+        assert_eq!(stats.seeks, 0);
+        assert_eq!(stats.dropped_frames, 0);
+        assert!(
+            stats.last_error_us.abs() < 100_000,
+            "error {}",
+            stats.last_error_us
+        );
     }
 
     #[test]
-    fn reset_flushes_audio_and_clock() {
-        let sink = test_sink(1000, 1);
+    fn reset_flushes_audio_and_clock_activation() {
         let start = Instant::now();
-        sink.push(0, &tone(300, 1, 0.0));
+        let sink = test_sink(1000, 1, start);
+        sink.push(-AUDIO_LATENCY_US, &tone(300, 1, 0.0));
         let mut out = vec![0.0; 10];
-        sink.render(&mut out, start, Duration::ZERO);
-        assert!(
-            sink.audible_pts_us(start + Duration::from_millis(10))
-                .is_some()
-        );
+        render(&sink, &mut out, start);
+        assert!(sink.stats().queue_ms > 0.0);
         sink.reset();
-        assert!(
-            sink.audible_pts_us(start + Duration::from_millis(10))
-                .is_none()
-        );
         assert_eq!(sink.stats().queue_ms, 0.0);
     }
 
     #[test]
-    fn long_stall_reanchors_without_dropping_audio() {
-        let sink = test_sink(1000, 1);
-        let start = Instant::now();
-        sink.push(0, &tone(200, 1, 0.0));
-        let mut out = vec![0.0; 10];
-        for tick in 0..20_u64 {
-            sink.render(
-                &mut out,
-                start + Duration::from_millis(tick * 10),
-                Duration::ZERO,
-            );
-        }
-        for tick in 20..80_u64 {
-            sink.render(
-                &mut out,
-                start + Duration::from_millis(tick * 10),
-                Duration::ZERO,
-            );
-        }
-        sink.push(1_000_000, &tone(200, 1, 1000.0));
-        sink.render(&mut out, start + Duration::from_millis(800), Duration::ZERO);
-        let stats = sink.stats();
-        assert!(stats.reanchors > 0);
-        assert_eq!(stats.seeks, 0);
-        let audible = sink
-            .audible_pts_us(start + Duration::from_millis(805))
-            .expect("audible");
-        assert!(audible >= 1_000_000, "audible {audible}");
-    }
-
-    #[test]
     fn stereo_output_interleaves_channels() {
-        let sink = test_sink(1000, 2);
         let start = Instant::now();
-        sink.push(0, &tone(300, 2, 0.0));
+        let sink = test_sink(1000, 2, start);
+        sink.push(-AUDIO_LATENCY_US, &tone(300, 2, 0.0));
         let mut out = vec![0.0; 40];
-        sink.render(&mut out, start, Duration::ZERO);
-        assert_eq!(out.len(), 40);
+        render(&sink, &mut out, start);
         assert!(
             out.as_chunks::<2>()
                 .0

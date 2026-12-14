@@ -261,16 +261,12 @@ impl App {
                 self.displayed_frames = self.displayed_frames.saturating_add(1);
                 self.set_frame(ctx, frame);
             }
-        } else if !self.queue.is_empty() {
-            while self.queue.len() > 8 {
-                self.queue.pop_front();
-            }
-            if let Some(frame) = self.queue.pop_back() {
-                self.last_av_skew_ms = 0;
-                self.last_display_age_ms = frame.received_at.elapsed().as_millis();
-                self.displayed_frames = self.displayed_frames.saturating_add(1);
-                self.set_frame(ctx, frame);
-            }
+        } else if let Some(frame) = self.queue.pop_back() {
+            self.queue.clear();
+            self.last_av_skew_ms = 0;
+            self.last_display_age_ms = frame.received_at.elapsed().as_millis();
+            self.displayed_frames = self.displayed_frames.saturating_add(1);
+            self.set_frame(ctx, frame);
         }
 
         if self.last_display_report.elapsed() >= Duration::from_secs(5) {

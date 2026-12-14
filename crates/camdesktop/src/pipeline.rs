@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use cam_core::adts::AdtsHeader;
-use cam_core::clock::RtpClock;
+use cam_core::clock::{LiveTimeline, RtpClock};
 use cam_core::config::CameraConfig;
 use cam_core::h264::to_annexb;
 use cam_core::stream::CameraStream;
@@ -53,15 +53,16 @@ impl Pipeline {
         let generation = Arc::new(AtomicU64::new(0));
 
         let mut handles = Vec::new();
-        handles.push(spawn_network(
+        handles.push(spawn_network(NetworkArgs {
             config,
-            Arc::clone(&stop),
+            stop: Arc::clone(&stop),
             video_tx,
             audio_tx,
-            Arc::clone(&status),
-            Arc::clone(&generation),
+            status: Arc::clone(&status),
+            generation: Arc::clone(&generation),
             fallback_tx,
-        ));
+            sink: audio.clone(),
+        }));
         handles.push(spawn_video(
             video_rx,
             frame_tx,
@@ -109,7 +110,7 @@ fn set_status(status: &Arc<Mutex<String>>, text: impl Into<String>) {
     }
 }
 
-fn spawn_network(
+struct NetworkArgs {
     config: CameraConfig,
     stop: Arc<AtomicBool>,
     video_tx: Sender<MediaPacket>,
@@ -117,7 +118,20 @@ fn spawn_network(
     status: Arc<Mutex<String>>,
     generation: Arc<AtomicU64>,
     fallback_tx: Sender<()>,
-) -> JoinHandle<()> {
+    sink: Option<AudioSink>,
+}
+
+fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
+    let NetworkArgs {
+        config,
+        stop,
+        video_tx,
+        audio_tx,
+        status,
+        generation,
+        fallback_tx,
+        sink,
+    } = args;
     thread::spawn(move || {
         let mut failures = 0_u32;
         while !stop.load(Ordering::Relaxed) {
@@ -125,11 +139,14 @@ fn spawn_network(
             let media_seen;
             match CameraStream::open(&config) {
                 Ok(mut stream) => {
+                    let mut clock = RtpClock::new(1_000_000);
+                    if let Some(sink) = &sink {
+                        sink.set_live(None);
+                    }
                     let current = generation.fetch_add(1, Ordering::Relaxed) + 1;
                     set_status(&status, "en vivo");
                     let video_pt = stream.info.video_pt;
                     let audio_pt = stream.info.audio_pt;
-                    let mut clock = RtpClock::new(1_000_000);
                     let mut last_media = Instant::now();
                     let mut got_media = false;
                     let mut disconnected = false;
@@ -161,6 +178,12 @@ fn spawn_network(
                                 pts_us: clock.pts_us(packet.timestamp),
                                 payload: packet.payload,
                             };
+                            if let Some(sink) = &sink {
+                                sink.set_live(Some(LiveTimeline::new(
+                                    media.received_at,
+                                    media.pts_us,
+                                )));
+                            }
                             let _ = video_tx.try_send(media);
                         } else if Some(packet.payload_type) == audio_pt {
                             let media = MediaPacket {
@@ -436,7 +459,7 @@ fn audio_loop(
                         let stats = sink.stats();
                         let sample_rate = sink.format().sample_rate.max(1) as f64;
                         eprintln!(
-                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_ms={:.0} dropped_ms={:.0} step={:.4} device_ms={:.0} seeks={} reanchors={}",
+                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_ms={:.0} dropped_ms={:.0} rate={:.4} catchup={} device_ms={:.0} seeks={}",
                             stats.queue_ms,
                             stats.target_ms,
                             stats.queue_ema_ms,
@@ -444,9 +467,9 @@ fn audio_loop(
                             stats.underrun_frames as f64 * 1000.0 / sample_rate,
                             stats.dropped_frames as f64 * 1000.0 / sample_rate,
                             stats.step,
+                            stats.catchup,
                             stats.device_delay_ms,
-                            stats.seeks,
-                            stats.reanchors
+                            stats.seeks
                         );
                         last_report = Instant::now();
                     }

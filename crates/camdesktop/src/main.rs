@@ -3,6 +3,7 @@ mod audio;
 mod pipeline;
 mod ptz_worker;
 mod settings;
+mod stretch;
 
 use eframe::egui;
 
