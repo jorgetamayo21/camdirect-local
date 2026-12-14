@@ -24,7 +24,7 @@ impl CameraStream {
             .call()
             .map_err(|err| Error::Http(err.to_string()))?;
         let reader: Box<dyn Read + Send> = Box::new(response.into_reader());
-        let mut reader = BufReader::new(reader);
+        let mut reader = BufReader::with_capacity(512, reader);
         let info = read_sdp(&mut reader)?;
         Ok(Self { reader, info })
     }

@@ -26,6 +26,7 @@ struct MediaPacket {
 }
 
 pub struct VideoFrame {
+    pub pts_us: i64,
     pub received_at: Instant,
     pub width: u32,
     pub height: u32,
@@ -43,8 +44,8 @@ pub struct Pipeline {
 
 impl Pipeline {
     pub fn start(config: CameraConfig, audio: Option<AudioSink>) -> Self {
-        let (video_tx, video_rx) = bounded(64);
-        let (audio_tx, audio_rx) = bounded(64);
+        let (video_tx, video_rx) = bounded(4);
+        let (audio_tx, audio_rx) = bounded(128);
         let (frame_tx, frame_rx) = bounded(8);
         let (fallback_tx, fallback_rx) = bounded(1);
         let stop = Arc::new(AtomicBool::new(false));
@@ -160,7 +161,7 @@ fn spawn_network(
                                 pts_us: clock.pts_us(packet.timestamp),
                                 payload: packet.payload,
                             };
-                            let _ = video_tx.send_timeout(media, Duration::from_millis(250));
+                            let _ = video_tx.try_send(media);
                         } else if Some(packet.payload_type) == audio_pt {
                             let media = MediaPacket {
                                 generation: current,
@@ -282,6 +283,7 @@ fn video_loop(
                         pixels.extend_from_slice(&data[start..start + width * 4]);
                     }
                     let frame = VideoFrame {
+                        pts_us: decoded.timestamp().unwrap_or(media.pts_us),
                         received_at: media.received_at,
                         width: width as u32,
                         height: height as u32,
@@ -354,13 +356,6 @@ fn audio_loop(
             resampler = None;
             sink.reset();
         }
-        if let Some(played_pts) = sink.clock().pts_us() {
-            let lag = media.pts_us.saturating_sub(played_pts);
-            if lag > 500_000 {
-                eprintln!("audio: resync lag_ms={}", lag / 1000);
-                sink.resync(media.pts_us);
-            }
-        }
         let header = match AdtsHeader::parse(&media.payload) {
             Ok(header) => header,
             Err(err) => {
@@ -370,7 +365,6 @@ fn audio_loop(
         };
         if decoder.is_none() {
             decoder = Some(build_audio_decoder(&header)?);
-            sink.mark_start(media.pts_us);
         }
         let raw = header.raw_payload(&media.payload);
         let mut packet = Packet::copy(raw);
@@ -427,14 +421,32 @@ fn audio_loop(
                         .context
                         .run(&decoded, &mut output)
                         .context("resample AAC")?;
-                    let samples = output.plane::<f32>(0);
-                    sink.push(samples);
+                    let plane = output.plane::<f32>(0);
+                    let output_channels = usize::from(output.channels().min(2));
+                    let count = output
+                        .samples()
+                        .saturating_mul(output_channels)
+                        .min(plane.len());
+                    let samples = &plane[..count];
+                    let chunk_pts = decoded.timestamp().unwrap_or(media.pts_us);
+                    sink.push(chunk_pts, samples);
                     chunks += 1;
                     samples_total += samples.len() as u64;
-                    if last_report.elapsed() >= Duration::from_secs(5) {
+                    if last_report.elapsed() >= Duration::from_secs(2) {
+                        let stats = sink.stats();
+                        let sample_rate = sink.format().sample_rate.max(1) as f64;
                         eprintln!(
-                            "audio chunks={chunks} samples={samples_total} clock={:?}",
-                            sink.clock().pts_us()
+                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_ms={:.0} dropped_ms={:.0} step={:.4} device_ms={:.0} seeks={} reanchors={}",
+                            stats.queue_ms,
+                            stats.target_ms,
+                            stats.queue_ema_ms,
+                            stats.last_error_us / 1000,
+                            stats.underrun_frames as f64 * 1000.0 / sample_rate,
+                            stats.dropped_frames as f64 * 1000.0 / sample_rate,
+                            stats.step,
+                            stats.device_delay_ms,
+                            stats.seeks,
+                            stats.reanchors
                         );
                         last_report = Instant::now();
                     }

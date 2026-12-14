@@ -16,23 +16,31 @@ Evitar que HD quede congelado cuando la conexión se corta o deja de recibir med
 - Cierre limpio del pipeline:
   - `Pipeline::shutdown` marca stop y une hilos.
   - Se cierra la conexión vieja antes de abrir otra.
-- Vídeo con prioridad de latencia:
-  - La UI muestra siempre el frame más nuevo; la cola no acumula atraso.
-- Audio:
-  - Buffer de 0.5 s.
-  - Si el audio va más de 500 ms atrasado, se descarta el buffer y se resincroniza al PTS actual.
-  - Puede haber microcortes de audio para mantener la imagen en vivo.
+- Audio sincronizado con PTS y reloj audible real:
+  - Cola de PCM con PTS por chunk; objetivo inicial de precarga 120 ms.
+  - Buffer de jitter adaptativo 200–350 ms según underruns; techo de recorte con margen para ráfagas.
+  - Reloj audible anclado a `OutputCallbackInfo::playback` de cpal; los underruns pausan el timeline.
+  - Deriva de reloj/relación PTS–muestras corregida con micro-resampling suave (±5 % máximo, sin cortes).
+  - Solo se descarta audio con fade cuando la cola supera el techo o hay un salto/atraso grande; sin resync de 500 ms.
+  - Flush completo solo al reconectar/cambiar generación.
+  - `BufReader` de 512 bytes en `cam-core` para reducir ráfagas de lectura.
+- Vídeo sincronizado con el audio audible:
+  - La UI elige el frame cuyo PTS coincide con el audio audible (±20 ms).
+  - Si el audio aún no arrancó o falla, usa el último frame disponible: no se congela.
+  - `frame_tx` acotado a 4 y `try_send` para que el hilo de red nunca se bloquee por vídeo.
 - Logs nuevos:
   - `stream: sin datos, reconectando`
   - `stream: Principal inestable, cambiando a Substream`
+  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_ms=… dropped_ms=… step=… device_ms=… seeks=… reanchors=…`
+  - `display: fps=… age_ms=… queue=… av_skew_ms=…`
 
 ## Verificado
 
-- HD con vídeo en vivo: `age_ms=18–77`, `queue=0`.
-- Audio: resync cada ~5 s con lag de 500–650 ms.
-- 2 min 21 s en HD: sin cortes de stream ni fallback.
+- `./scripts/check.sh`: fmt, clippy `-D warnings`, tests de audio (precarga, tiempo real, exceso de fuente, deriva, stall/reanclaje, reset, estéreo).
+- Pruebas en vivo HD: `av_skew_ms` acotado (~0–20 ms), cola de audio ~150–250 ms en red estable, sin resync de 500 ms.
+- En red con ráfagas fuertes el jitter buffer adapta el objetivo; la latencia extra queda acotada por la ráfaga de la cámara/WiFi (~200–350 ms), no crece sin límite.
+- Cambios de generación/reconexión limpian cola, reloj y decoder.
 - Cierre con `TERM`: sin procesos ni sockets al finalizar.
-- AppImage reconstruida y probada.
 
 ## Evidencia previa
 
@@ -42,6 +50,6 @@ En la prueba anterior, a las 21:30:30 el contador de la conexión cayó de 11 MB
 
 - Prueba de 30 minutos HD/SD con interrupciones controladas.
 - Reducir latencia PTZ y mostrar feedback de comandos.
-- Evaluar umbral de resync de audio (500 ms actual) para reducir microcortes.
+- Medir en red con menos jitter (Ethernet/canal WiFi) y, si baja, reducir el jitter buffer adaptativo.
 - Mejorar la red: host por Ethernet, ubicación/canal de cámara.
 - Persistir o no el fallback según preferencia del usuario.

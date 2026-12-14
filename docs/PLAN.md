@@ -214,7 +214,7 @@ Resultados en `docs/PHASE3.md`.
 
 - Watchdog de media y fallback HD→SD.
 - Cierre limpio de pipeline.
-- Vídeo en vivo con prioridad de latencia y resync de audio.
+- Audio con jitter buffer adaptativo, reloj audible cpal y micro-resampling; vídeo alineado por PTS con fallback en vivo.
 - Pendiente: 30 minutos continuos, apagar/encender cámara, PTZ/presets.
 
 ### Fase 5 — Windows

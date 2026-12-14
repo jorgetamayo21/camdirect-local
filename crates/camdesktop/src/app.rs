@@ -43,6 +43,7 @@ pub struct App {
     held_refresh: Option<std::time::Instant>,
     held_source: Option<HoldSource>,
     last_display_age_ms: u128,
+    last_av_skew_ms: i64,
     displayed_frames: u64,
     last_display_report: Instant,
 }
@@ -80,6 +81,7 @@ impl App {
             held_refresh: None,
             held_source: None,
             last_display_age_ms: 0,
+            last_av_skew_ms: 0,
             displayed_frames: 0,
             last_display_report: Instant::now(),
         };
@@ -100,6 +102,7 @@ impl App {
         self.texture = None;
         self.generation = 0;
         self.last_display_age_ms = 0;
+        self.last_av_skew_ms = 0;
         self.displayed_frames = 0;
         self.last_display_report = Instant::now();
 
@@ -205,6 +208,9 @@ impl App {
             if generation != self.generation {
                 self.generation = generation;
                 self.queue.clear();
+                if let Some(audio) = &self.audio {
+                    audio.sink.reset();
+                }
             }
             while pipeline.fallback_rx.try_recv().is_ok() {
                 fallback = true;
@@ -229,20 +235,52 @@ impl App {
             }
         }
 
-        if let Some(frame) = self.queue.pop_back() {
-            self.queue.clear();
-            self.last_display_age_ms = frame.received_at.elapsed().as_millis();
-            self.displayed_frames = self.displayed_frames.saturating_add(1);
-            self.set_frame(ctx, frame);
+        let audio_target = self
+            .audio
+            .as_ref()
+            .and_then(|audio| audio.sink.audible_pts_us(Instant::now()));
+        if let Some(target) = audio_target {
+            while self
+                .queue
+                .front()
+                .is_some_and(|frame| frame.pts_us.saturating_add(500_000) < target)
+            {
+                self.queue.pop_front();
+            }
+            let index = self
+                .queue
+                .iter()
+                .rposition(|frame| frame.pts_us <= target.saturating_add(20_000));
+            if let Some(frame) = index.and_then(|index| {
+                let frame = self.queue.remove(index)?;
+                self.queue.drain(..index);
+                Some(frame)
+            }) {
+                self.last_av_skew_ms = frame.pts_us.saturating_sub(target) / 1000;
+                self.last_display_age_ms = frame.received_at.elapsed().as_millis();
+                self.displayed_frames = self.displayed_frames.saturating_add(1);
+                self.set_frame(ctx, frame);
+            }
+        } else if !self.queue.is_empty() {
+            while self.queue.len() > 8 {
+                self.queue.pop_front();
+            }
+            if let Some(frame) = self.queue.pop_back() {
+                self.last_av_skew_ms = 0;
+                self.last_display_age_ms = frame.received_at.elapsed().as_millis();
+                self.displayed_frames = self.displayed_frames.saturating_add(1);
+                self.set_frame(ctx, frame);
+            }
         }
 
         if self.last_display_report.elapsed() >= Duration::from_secs(5) {
             let seconds = self.last_display_report.elapsed().as_secs_f64();
             eprintln!(
-                "display: fps={:.1} age_ms={} queue={}",
+                "display: fps={:.1} age_ms={} queue={} av_skew_ms={}",
                 self.displayed_frames as f64 / seconds.max(0.001),
                 self.last_display_age_ms,
-                self.queue.len()
+                self.queue.len(),
+                self.last_av_skew_ms
             );
             self.displayed_frames = 0;
             self.last_display_report = Instant::now();
