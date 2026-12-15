@@ -134,6 +134,9 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
     } = args;
     thread::spawn(move || {
         let mut failures = 0_u32;
+        let mut max_audio_gap_ms = 0_u128;
+        let mut audio_packets = 0_u64;
+        let mut last_net_report = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             set_status(&status, "conectando");
             let media_seen;
@@ -150,6 +153,7 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                     let mut last_media = Instant::now();
                     let mut got_media = false;
                     let mut disconnected = false;
+                    let mut last_audio_arrival: Option<Instant> = None;
                     while !stop.load(Ordering::Relaxed) {
                         if last_media.elapsed() >= MEDIA_TIMEOUT {
                             eprintln!("stream: sin datos, reconectando");
@@ -192,7 +196,23 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                                 pts_us: clock.pts_us(packet.timestamp),
                                 payload: packet.payload,
                             };
+                            if let Some(previous) = last_audio_arrival {
+                                let gap_ms = previous.elapsed().as_millis();
+                                max_audio_gap_ms = max_audio_gap_ms.max(gap_ms);
+                            }
+                            last_audio_arrival = Some(media.received_at);
+                            audio_packets = audio_packets.saturating_add(1);
                             let _ = audio_tx.send_timeout(media, Duration::from_millis(250));
+                        }
+                        if last_net_report.elapsed() >= Duration::from_secs(5) {
+                            if audio_packets > 0 {
+                                eprintln!(
+                                    "net: audio_packets={audio_packets} max_gap_ms={max_audio_gap_ms}"
+                                );
+                            }
+                            audio_packets = 0;
+                            max_audio_gap_ms = 0;
+                            last_net_report = Instant::now();
                         }
                     }
                     media_seen = got_media;
