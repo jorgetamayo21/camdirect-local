@@ -129,6 +129,59 @@ lectura; `net: audio_packets=… max_gap_ms=…` lo registra en vivo.
 - Veredicto: adaptativo reduce un poco underrun/drops pero duplica latencia y
   no resuelve gaps mayores que 550 ms. No publicar `0.1.1` así.
 
+## Simulador de trazas (2026-12-14)
+
+Herramientas para evaluar cambios con datos reales y en segundos, sin escuchar
+ni esperar 5 minutos por prueba:
+
+```bash
+# 1) grabar una traza: solo llegada + cabecera RTP; sin vídeo ni audio
+cargo run -p cam-core --example record_trace -- --stream 12 --seconds 300 --out traces/sd.csv
+# 2) reproducirla contra el AudioSink real en tiempo simulado
+cargo run --release -p camdesktop --example audio_sim -- traces/sd.csv [--period-ms 21]
+```
+
+- `traces/` está en `.gitignore`. Las trazas no tienen media ni credenciales.
+- `audio_sim` usa el mismo `AudioSink` que la app (`camdesktop` ahora es
+  lib + bin) y compara cuatro variantes de entrada: `live=raw|smooth`
+  (ancla por paquete de vídeo vs. reloj suavizado) y `pts=raw|cont` (PTS de
+  audio de la cámara vs. continuo por conteo de muestras).
+- Los cortes se clasifican por motivo (`UnderrunReason`): `empty` (cola vacía),
+  `wait` (hay audio pero va por delante del objetivo) y `wsola` (falta
+  lookahead). El log de la app también muestra el desglose.
+- Latencia = `playback - audible_pts - tránsito mínimo`. Métricas desde t=5 s.
+
+### Resultados con trazas de 5 min (misma red, 2026-12-14, periodo 10 ms)
+
+| Traza | Variante | corte % | vacía ms | espera ms | cortes/min | lat p50 ms |
+|-------|----------|---------|----------|-----------|------------|------------|
+| SD | `live=raw pts=raw` (app actual) | 0.98 | 356 | 2540 | 26.8 | 610 |
+| SD | `live=smooth pts=raw` | 0.37 | 1099 | 0 | 2.2 | 474 |
+| SD | `live=smooth pts=cont` | 0.34 | 709 | 280 | 1.8 | 532 |
+| HD | `live=raw pts=raw` (app actual) | 2.20 | 254 | 6230 | 31.7 | 594 |
+| HD | `live=smooth pts=raw` | 0.74 | 2188 | 0 | 2.4 | 550 |
+| HD | `live=smooth pts=cont` | 0.70 | 1693 | 370 | 2.6 | 545 |
+
+Trazas: vídeo a **14 fps** (Δpts 71 ms) en SD y HD; Δpts de audio 102–174 ms
+(mediana 120) para 128 ms de contenido; jitter de tránsito vídeo p99 400–506 ms,
+máx 775–937 ms; 46–77 saltos atrás >80 ms del ancla por minuto.
+
+Conclusiones:
+
+- **Causa principal confirmada:** `LiveTimeline` se reancla con cada paquete de
+  vídeo y arrastra el jitter de red al control. La mayoría del silencio de la
+  app actual es `wait` (espera por adelanto), no cola vacía. Con el reloj
+  suavizado, `wait` cae a 0 y los cortes pasan de ~27–32/min a ~2/min, con
+  menos latencia.
+- El PTS continuo de audio aporta poco por sí solo.
+- Lo que queda con reloj suavizado es `empty`: huecos reales de red (p99 de
+  tránsito > target). Eso lo decide la política de target/huecos, no el reloj.
+- Con periodo de callback de 21 ms (1024 frames a 48 kHz) aparece además
+  `wsola` en la app actual (~1.3–2 s en 5 min) y catch-up 46–55 % del tiempo.
+- El simulador da ~1–2 % de corte contra ~5 % en los logs reales de otro día
+  (gaps de hasta 1.6 s). Falta calibrarlo: grabar traza y log de la app a la
+  vez, y comprobar el periodo real del callback de cpal/PipeWire.
+
 ## Bugs y decisiones registradas
 
 - `swr_convert_frame`: se usan las muestras reales de `output.samples()` y no

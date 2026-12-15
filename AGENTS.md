@@ -260,6 +260,10 @@ manual del portal, no el env.
 
 - `cargo run -p camdesktop`: app con vídeo, audio, ajustes, PTZ (mouse y flechas), presets,
   HD/SD y reconexión.
+- `cargo run -p cam-core --example record_trace -- --stream 12 --seconds 300 --out traces/x.csv`:
+  graba una traza de temporización (llegada + cabecera RTP; sin media).
+- `cargo run --release -p camdesktop --example audio_sim -- traces/x.csv`: reproduce la traza
+  contra el `AudioSink` real y compara variantes de reloj/PTS. Ver `docs/AUDIO.md`.
 - `cargo run -p camdesktop --example probe`: spike Fase 0; conecta directo, demuxea y decodifica
   100 frames de vídeo y audio. Requiere FFmpeg 9 dev y `~/.config/wifi_cam.env`.
 - Resultados en `docs/SPIKE.md`, `docs/PHASE1.md`, `docs/PHASE2.md`, `docs/PHASE3.md` y
@@ -293,7 +297,7 @@ manual del portal, no el env.
   `startup_dropped_ms`.
 - Logs cada 5 s:
   - `net: audio_packets=… max_gap_ms=…`
-  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
+  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… (empty=… wait=… wsola=…) dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
   - `display: fps=… age_ms=… queue=… av_skew_ms=…`
 - Medición cruda HD/SD: entrega en ráfagas; gaps p95 ~288–330 ms, máx 408–617 ms;
   en pruebas reales con app llegaron a `net max_gap_ms` 1.6 s. No confundir
@@ -568,3 +572,9 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
   - AppImage directa puede requerir `fuse2`; workaround `APPIMAGE_EXTRACT_AND_RUN=1`.
   - Paquete Arch instalado con `pacman -U`/`makepkg`; desinstalar con
     `sudo pacman -Rns camdirect-local`.
+- Simulador de audio con trazas reales (`record_trace` + `audio_sim`):
+  - Confirmado que el reanclaje de `LiveTimeline` por paquete de vídeo causa la
+    mayoría de los cortes (silencio por espera `wait`, no cola vacía). Con reloj
+    suavizado: cortes ~27–32/min → ~2/min y menos latencia. Tabla en `docs/AUDIO.md`.
+  - Las trazas muestran vídeo a 14 fps (Δpts 71 ms) en SD y HD, no 25 fps.
+  - Ping a la cámara: media 110 ms, máx 214 ms (WiFi con mucho jitter).
