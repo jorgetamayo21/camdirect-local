@@ -39,11 +39,25 @@ pub struct AudioFormat {
     pub channels: u16,
 }
 
+/// Motivo de un tramo de silencio emitido por el render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnderrunReason {
+    /// La cola no tiene audio suficiente.
+    Empty,
+    /// Hay audio, pero su PTS va por delante del objetivo y se espera.
+    WaitAhead,
+    /// WSOLA no tiene lookahead suficiente para el siguiente bloque.
+    Wsola,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AudioStats {
     pub queue_ms: f64,
     pub target_ms: f64,
     pub underrun_frames: u64,
+    pub underrun_empty_frames: u64,
+    pub underrun_wait_frames: u64,
+    pub underrun_wsola_frames: u64,
     pub dropped_frames: u64,
     pub startup_dropped_frames: u64,
     pub step: f64,
@@ -77,6 +91,9 @@ struct AudioState {
     stretch_out: VecDeque<[f32; 2]>,
     fade_remaining: u32,
     underrun_frames: u64,
+    underrun_empty_frames: u64,
+    underrun_wait_frames: u64,
+    underrun_wsola_frames: u64,
     dropped_frames: u64,
     startup_dropped_frames: u64,
     seeks: u64,
@@ -108,6 +125,9 @@ impl AudioState {
             stretch_out: VecDeque::new(),
             fade_remaining: 0,
             underrun_frames: 0,
+            underrun_empty_frames: 0,
+            underrun_wait_frames: 0,
+            underrun_wsola_frames: 0,
             dropped_frames: 0,
             startup_dropped_frames: 0,
             seeks: 0,
@@ -152,11 +172,17 @@ impl AudioState {
             .max(0)
     }
 
-    fn note_underrun(&mut self, frames: u64) {
+    fn note_underrun(&mut self, frames: u64, reason: UnderrunReason) {
         if frames == 0 {
             return;
         }
         self.underrun_frames = self.underrun_frames.saturating_add(frames);
+        let counter = match reason {
+            UnderrunReason::Empty => &mut self.underrun_empty_frames,
+            UnderrunReason::WaitAhead => &mut self.underrun_wait_frames,
+            UnderrunReason::Wsola => &mut self.underrun_wsola_frames,
+        };
+        *counter = counter.saturating_add(frames);
         self.catchup_cooldown = CATCHUP_COOLDOWN_CALLBACKS;
         self.catch_up_active = false;
     }
@@ -392,7 +418,7 @@ impl AudioState {
             for value in &mut out[available * channel_count..] {
                 *value = 0.0;
             }
-            self.note_underrun((requested_frames - available) as u64);
+            self.note_underrun((requested_frames - available) as u64, UnderrunReason::Wsola);
             self.fade_remaining = FADE_FRAMES;
         }
     }
@@ -456,7 +482,7 @@ impl AudioState {
             .saturating_add(LIVE_AUDIO_OFFSET_US);
         let Some(mut front) = self.front_pts_us(sample_rate) else {
             out.fill(0.0);
-            self.note_underrun(requested_frames as u64);
+            self.note_underrun(requested_frames as u64, UnderrunReason::Empty);
             self.fade_remaining = FADE_FRAMES;
             return;
         };
@@ -527,7 +553,7 @@ impl AudioState {
 
         if self.frames.len() < 2 {
             out.fill(0.0);
-            self.note_underrun(requested_frames as u64);
+            self.note_underrun(requested_frames as u64, UnderrunReason::Empty);
             self.fade_remaining = FADE_FRAMES;
             let leftover = self.frames.len();
             if leftover > 0 {
@@ -538,7 +564,7 @@ impl AudioState {
         }
         if error > WAIT_AHEAD_US {
             out.fill(0.0);
-            self.note_underrun(requested_frames as u64);
+            self.note_underrun(requested_frames as u64, UnderrunReason::WaitAhead);
             self.fade_remaining = FADE_FRAMES;
             return;
         }
@@ -585,7 +611,7 @@ impl AudioState {
                 }
             }
             let silent_frames = requested_frames - written_frames;
-            self.note_underrun(silent_frames as u64);
+            self.note_underrun(silent_frames as u64, UnderrunReason::Empty);
             self.fade_remaining = FADE_FRAMES;
         }
         let consume = self.read_pos.floor() as usize;
@@ -608,6 +634,9 @@ impl AudioState {
                 + frames_to_us(self.stretch_out.len() as u64, sample_rate) as f64 / 1000.0,
             target_ms: self.target_latency_us() as f64 / 1000.0,
             underrun_frames: self.underrun_frames,
+            underrun_empty_frames: self.underrun_empty_frames,
+            underrun_wait_frames: self.underrun_wait_frames,
+            underrun_wsola_frames: self.underrun_wsola_frames,
             dropped_frames: self.dropped_frames,
             startup_dropped_frames: self.startup_dropped_frames,
             step: self.rate,
@@ -644,6 +673,16 @@ pub struct AudioSink {
 }
 
 impl AudioSink {
+    /// Sink sin dispositivo de salida: el llamador invoca `render` con su
+    /// propio reloj. Lo usan los tests y el simulador de trazas.
+    pub fn offline(format: AudioFormat) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(AudioState::new())),
+            format,
+            live: Arc::new(Mutex::new(None)),
+        }
+    }
+
     pub fn format(&self) -> AudioFormat {
         self.format
     }
@@ -684,7 +723,9 @@ impl AudioSink {
         state.stats(self.format.sample_rate)
     }
 
-    fn render(&self, out: &mut [f32], playback_wall: Instant, device_delay: Duration) {
+    /// Rellena `out` (intercalado, `format().channels`) con el audio que debe
+    /// sonar en `playback_wall`. Es el callback del dispositivo.
+    pub fn render(&self, out: &mut [f32], playback_wall: Instant, device_delay: Duration) {
         let live = *self.live.lock().unwrap_or_else(|err| err.into_inner());
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.render(

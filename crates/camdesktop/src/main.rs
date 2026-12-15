@@ -1,10 +1,4 @@
-mod app;
-mod audio;
-mod pipeline;
-mod ptz_worker;
-mod settings;
-mod stretch;
-
+use camdesktop::app;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {

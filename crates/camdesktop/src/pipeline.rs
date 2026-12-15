@@ -386,6 +386,7 @@ fn audio_loop(
     let mut samples_total = 0_u64;
     let mut last_report = Instant::now();
     let mut last_underrun = 0_u64;
+    let mut last_underrun_parts = [0_u64; 3];
     let mut last_dropped = 0_u64;
     let mut last_callbacks = 0_u64;
     let mut last_catchup_callbacks = 0_u64;
@@ -483,6 +484,16 @@ fn audio_loop(
                         let stats = sink.stats();
                         let sample_rate = sink.format().sample_rate.max(1) as f64;
                         let underrun_delta = stats.underrun_frames.saturating_sub(last_underrun);
+                        let underrun_parts = [
+                            stats.underrun_empty_frames,
+                            stats.underrun_wait_frames,
+                            stats.underrun_wsola_frames,
+                        ];
+                        let part_ms = |index: usize| {
+                            underrun_parts[index].saturating_sub(last_underrun_parts[index]) as f64
+                                * 1000.0
+                                / sample_rate
+                        };
                         let dropped_delta = stats.dropped_frames.saturating_sub(last_dropped);
                         let callbacks_delta = stats.callbacks.saturating_sub(last_callbacks);
                         let catchup_delta = stats
@@ -494,12 +505,15 @@ fn audio_loop(
                             0.0
                         };
                         eprintln!(
-                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_delta_ms={:.0} dropped_delta_ms={:.0} startup_dropped_ms={:.0} dropped_total_ms={:.0} rate={:.4} catchup={} catchup_pct={:.0} device_ms={:.0} seeks={}",
+                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_delta_ms={:.0} (empty={:.0} wait={:.0} wsola={:.0}) dropped_delta_ms={:.0} startup_dropped_ms={:.0} dropped_total_ms={:.0} rate={:.4} catchup={} catchup_pct={:.0} device_ms={:.0} seeks={}",
                             stats.queue_ms,
                             stats.target_ms,
                             stats.queue_ema_ms,
                             stats.last_error_us / 1000,
                             underrun_delta as f64 * 1000.0 / sample_rate,
+                            part_ms(0),
+                            part_ms(1),
+                            part_ms(2),
                             dropped_delta as f64 * 1000.0 / sample_rate,
                             stats.startup_dropped_frames as f64 * 1000.0 / sample_rate,
                             stats.dropped_frames as f64 * 1000.0 / sample_rate,
@@ -510,6 +524,7 @@ fn audio_loop(
                             stats.seeks
                         );
                         last_underrun = stats.underrun_frames;
+                        last_underrun_parts = underrun_parts;
                         last_dropped = stats.dropped_frames;
                         last_callbacks = stats.callbacks;
                         last_catchup_callbacks = stats.catchup_callbacks;

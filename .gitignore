@@ -34,3 +34,4 @@ snapshots/
 /packaging/ffmpeg/work/
 /packaging/linux/tools/
 .tickets/
+/traces/
