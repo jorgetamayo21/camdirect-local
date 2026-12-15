@@ -182,6 +182,22 @@ Conclusiones:
   (gaps de hasta 1.6 s). Falta calibrarlo: grabar traza y log de la app a la
   vez, y comprobar el periodo real del callback de cpal/PipeWire.
 
+### `PlayoutClock` implementado (2026-12-15)
+
+- `cam_core::clock::PlayoutClock`: `offset = pts - llegada`; referencia = máximo
+  del offset en ventana de 10 s (tránsito mínimo); slew ≤5 % del tiempo de
+  pared (50 ms/s); reinicio si el offset salta >2 s. Un paquete tardío no
+  mueve el reloj. `pipeline.rs` lo alimenta con cada paquete de vídeo.
+- `audio_sim` usa la misma estructura (`live=smooth`). Alimentarlo también
+  con audio (`smooth-av`) no mejora y suma ~25 ms de latencia: descartado.
+- App real, SD, 90 s (2026-12-15): primeros ~20 s con 810 ms de corte
+  (640 ms `wait` en la primera ventana + catch-up mientras converge); después
+  14 ventanas seguidas (70 s) con `underrun_delta_ms=0`, `rate≈1.000`,
+  `catchup_pct=0`, `av_skew` 9–18 ms, `age_ms` 300–390, target 420 ms.
+- Pendiente: transitorio de arranque (la primera ventana parte del offset del
+  primer paquete); política de huecos reales `empty` > target; revisar si el
+  target adaptativo debe partir del jitter medido; prueba larga HD/SD.
+
 ## Bugs y decisiones registradas
 
 - `swr_convert_frame`: se usan las muestras reales de `output.samples()` y no

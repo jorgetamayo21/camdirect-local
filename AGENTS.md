@@ -288,7 +288,8 @@ manual del portal, no el env.
 
 ### Audio y diagnóstico
 
-- Arquitectura: `LiveTimeline` basada en PTS del último vídeo; audio objetivo
+- Arquitectura: `PlayoutClock` (cam-core) suaviza `pts - llegada` del vídeo
+  (máx. en ventana de 10 s, slew 50 ms/s) y publica la `LiveTimeline`; audio objetivo
   `live_pts - target_ms`; `target_ms` adaptativo 300→550 ms según underruns y
   baja lento tras 120 s estables.
 - Catch-up con WSOLA que preserva tono (`stretch.rs`) hasta 1.25×; micro-resampling
@@ -578,3 +579,9 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
     suavizado: cortes ~27–32/min → ~2/min y menos latencia. Tabla en `docs/AUDIO.md`.
   - Las trazas muestran vídeo a 14 fps (Δpts 71 ms) en SD y HD, no 25 fps.
   - Ping a la cámara: media 110 ms, máx 214 ms (WiFi con mucho jitter).
+
+### 2026-12-15
+
+- Implementado `PlayoutClock` (reloj suavizado) en la app. Prueba real SD 90 s: tras ~20 s
+  de convergencia, 70 s seguidos sin cortes, `rate≈1.000`, sin catch-up, A/V 9–18 ms.
+  Pendiente: transitorio de arranque y huecos reales de red. Detalle en `docs/AUDIO.md`.
