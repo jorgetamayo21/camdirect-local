@@ -67,6 +67,7 @@ struct Options {
     decode_delay_us: i64,
     inject_gaps: Vec<(i64, i64, i64)>,
     timeline: Option<(i64, i64)>,
+    events: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -81,6 +82,7 @@ fn parse_options() -> Result<Options, String> {
         decode_delay_us: 2_000,
         inject_gaps: Vec::new(),
         timeline: None,
+        events: false,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -127,6 +129,7 @@ fn parse_options() -> Result<Options, String> {
                 };
                 options.inject_gaps.push(((at * 1e6) as i64, len, drain));
             }
+            "--events" => options.events = true,
             "--timeline" => {
                 let text = value()?;
                 let (from, to) = text
@@ -406,6 +409,11 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
             Duration::from_micros(options.device_delay_us as u64),
         );
         let stats = sink.stats();
+        if options.events {
+            for event in sink.take_events().0 {
+                println!("   evento {event}");
+            }
+        }
         if let Some((from, to)) = options.timeline
             && (from..=to).contains(&now_us)
             && now_us % 100_000 < options.period_us

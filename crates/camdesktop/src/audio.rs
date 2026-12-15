@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,7 @@ const HARD_STALE_LEAVE_US: i64 = 50_000;
 const WAIT_AHEAD_US: i64 = 80_000;
 const RATE_SMOOTHING: f64 = 0.25;
 const FADE_FRAMES: u32 = 192;
+const MAX_PENDING_EVENTS: usize = 256;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AudioFormat {
@@ -48,6 +50,108 @@ enum UnderrunReason {
     WaitAhead,
     /// WSOLA no tiene lookahead suficiente para el siguiente bloque.
     Wsola,
+}
+
+impl UnderrunReason {
+    fn name(self) -> &'static str {
+        match self {
+            UnderrunReason::Empty => "empty",
+            UnderrunReason::WaitAhead => "wait",
+            UnderrunReason::Wsola => "wsola",
+        }
+    }
+}
+
+/// Evento puntual del audio, para diagnosticar cortes en el log.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AudioEventKind {
+    /// Tramo de silencio completo: duración, motivo del primer callback
+    /// (`mixed` si cambió) y estado justo antes de empezar.
+    Silence {
+        duration_ms: f64,
+        reason: &'static str,
+        mixed: bool,
+        queue_before_ms: f64,
+        error_before_ms: f64,
+    },
+    /// El PTS del audio entrante saltó (`delta` respecto al esperado) y se
+    /// vació la cola.
+    PtsJump { delta_ms: f64, cleared_ms: f64 },
+    /// Descarte de audio vencido por PTS.
+    Drop {
+        dropped_ms: f64,
+        behind_ms: f64,
+        startup: bool,
+    },
+    /// Cambio del target adaptativo de latencia.
+    Target {
+        from_ms: f64,
+        to_ms: f64,
+        underrun_ms: f64,
+    },
+    /// Reinicio del stream (reconexión).
+    Reset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioEvent {
+    /// Segundos desde que se creó el sink.
+    pub at_s: f64,
+    pub kind: AudioEventKind,
+}
+
+impl fmt::Display for AudioEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "t={:.2}s ", self.at_s)?;
+        match self.kind {
+            AudioEventKind::Silence {
+                duration_ms,
+                reason,
+                mixed,
+                queue_before_ms,
+                error_before_ms,
+            } => write!(
+                f,
+                "silencio {duration_ms:.0} ms ({reason}{}) cola_antes={queue_before_ms:.0} ms err_antes={error_before_ms:.0} ms",
+                if mixed { "+otros" } else { "" }
+            ),
+            AudioEventKind::PtsJump {
+                delta_ms,
+                cleared_ms,
+            } => write!(
+                f,
+                "salto_pts delta={delta_ms:+.0} ms cola_vaciada={cleared_ms:.0} ms"
+            ),
+            AudioEventKind::Drop {
+                dropped_ms,
+                behind_ms,
+                startup,
+            } => write!(
+                f,
+                "descarte {dropped_ms:.0} ms atraso={behind_ms:.0} ms{}",
+                if startup { " (arranque)" } else { "" }
+            ),
+            AudioEventKind::Target {
+                from_ms,
+                to_ms,
+                underrun_ms,
+            } => write!(
+                f,
+                "target {from_ms:.0}->{to_ms:.0} ms (corte en ventana {underrun_ms:.0} ms)"
+            ),
+            AudioEventKind::Reset => write!(f, "reset del stream"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SilenceTrack {
+    started_at: Instant,
+    duration_us: i64,
+    reason: UnderrunReason,
+    mixed: bool,
+    queue_before_us: i64,
+    error_before_us: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -107,6 +211,12 @@ struct AudioState {
     queue_ema_ms: f64,
     last_error_us: i64,
     device_delay_us: i64,
+    epoch: Instant,
+    last_wall: Option<Instant>,
+    callback_underrun: Option<UnderrunReason>,
+    silence: Option<SilenceTrack>,
+    events: VecDeque<AudioEvent>,
+    events_lost: u64,
 }
 
 impl AudioState {
@@ -141,10 +251,19 @@ impl AudioState {
             queue_ema_ms: 0.0,
             last_error_us: 0,
             device_delay_us: 0,
+            epoch: Instant::now(),
+            last_wall: None,
+            callback_underrun: None,
+            silence: None,
+            events: VecDeque::new(),
+            events_lost: 0,
         }
     }
 
     fn reset_stream(&mut self) {
+        self.close_silence();
+        self.silence = None;
+        self.emit(AudioEventKind::Reset);
         self.frames.clear();
         self.spans.clear();
         self.front_index = 0;
@@ -172,9 +291,41 @@ impl AudioState {
             .max(0)
     }
 
+    fn emit(&mut self, kind: AudioEventKind) {
+        let at = self.last_wall.unwrap_or(self.epoch);
+        if self.events.len() >= MAX_PENDING_EVENTS {
+            self.events.pop_front();
+            self.events_lost = self.events_lost.saturating_add(1);
+        }
+        self.events.push_back(AudioEvent {
+            at_s: at.saturating_duration_since(self.epoch).as_secs_f64(),
+            kind,
+        });
+    }
+
+    /// Cierra el tramo de silencio abierto, si lo hay, y emite su evento.
+    fn close_silence(&mut self) {
+        let Some(track) = self.silence.take() else {
+            return;
+        };
+        let saved = self.last_wall;
+        self.last_wall = Some(track.started_at);
+        self.emit(AudioEventKind::Silence {
+            duration_ms: track.duration_us as f64 / 1000.0,
+            reason: track.reason.name(),
+            mixed: track.mixed,
+            queue_before_ms: track.queue_before_us as f64 / 1000.0,
+            error_before_ms: track.error_before_us as f64 / 1000.0,
+        });
+        self.last_wall = saved;
+    }
+
     fn note_underrun(&mut self, frames: u64, reason: UnderrunReason) {
         if frames == 0 {
             return;
+        }
+        if self.callback_underrun.is_none() {
+            self.callback_underrun = Some(reason);
         }
         self.underrun_frames = self.underrun_frames.saturating_add(frames);
         let counter = match reason {
@@ -200,6 +351,7 @@ impl AudioState {
             .underrun_frames
             .saturating_sub(self.window_underrun_base);
         let underrun_us = frames_to_us(delta_frames, sample_rate);
+        let before = self.target_latency_us();
         if underrun_us >= ADAPT_UNDERRUN_THRESHOLD_US {
             let step = if underrun_us >= ADAPT_BIG_UNDERRUN_US {
                 ADAPT_UP_BIG_STEP_US
@@ -219,6 +371,14 @@ impl AudioState {
         }
         self.adapt_window_start = Some(playback_wall);
         self.window_underrun_base = self.underrun_frames;
+        let after = self.target_latency_us();
+        if after != before {
+            self.emit(AudioEventKind::Target {
+                from_ms: before as f64 / 1000.0,
+                to_ms: after as f64 / 1000.0,
+                underrun_ms: underrun_us as f64 / 1000.0,
+            });
+        }
     }
 
     fn clear_media(&mut self) {
@@ -278,6 +438,11 @@ impl AudioState {
             if pts_us.saturating_add(200_000) < expected_end
                 || pts_us > expected_end.saturating_add(2_000_000)
             {
+                let cleared = self.queue_duration_us(sample_rate);
+                self.emit(AudioEventKind::PtsJump {
+                    delta_ms: pts_us.saturating_sub(expected_end) as f64 / 1000.0,
+                    cleared_ms: cleared as f64 / 1000.0,
+                });
                 self.clear_media();
                 self.fade_remaining = FADE_FRAMES;
             }
@@ -307,6 +472,11 @@ impl AudioState {
         let drop_us = behind.saturating_sub(HARD_STALE_LEAVE_US);
         let drop = us_to_frames(drop_us, sample_rate).min(self.frames.len().saturating_sub(2));
         if drop > 0 {
+            self.emit(AudioEventKind::Drop {
+                dropped_ms: frames_to_us(drop as u64, sample_rate) as f64 / 1000.0,
+                behind_ms: behind as f64 / 1000.0,
+                startup,
+            });
             self.advance_frames(drop);
             if startup {
                 self.startup_dropped_frames =
@@ -444,6 +614,50 @@ impl AudioState {
     }
 
     fn render(
+        &mut self,
+        out: &mut [f32],
+        playback_wall: Instant,
+        device_delay: Duration,
+        sample_rate: u32,
+        channels: u16,
+        live: Option<LiveTimeline>,
+    ) {
+        let queue_before_us = self.queue_duration_us(sample_rate);
+        let error_before_us = self.last_error_us;
+        let frames_before = self.underrun_frames;
+        self.callback_underrun = None;
+        self.last_wall = Some(playback_wall);
+        self.render_inner(
+            out,
+            playback_wall,
+            device_delay,
+            sample_rate,
+            channels,
+            live,
+        );
+        let silent = self.underrun_frames.saturating_sub(frames_before);
+        match (self.callback_underrun, self.silence.as_mut()) {
+            (Some(reason), Some(track)) if silent > 0 => {
+                track.duration_us = track
+                    .duration_us
+                    .saturating_add(frames_to_us(silent, sample_rate));
+                track.mixed |= track.reason != reason;
+            }
+            (Some(reason), None) if silent > 0 => {
+                self.silence = Some(SilenceTrack {
+                    started_at: playback_wall,
+                    duration_us: frames_to_us(silent, sample_rate),
+                    reason,
+                    mixed: false,
+                    queue_before_us,
+                    error_before_us,
+                });
+            }
+            _ => self.close_silence(),
+        }
+    }
+
+    fn render_inner(
         &mut self,
         out: &mut [f32],
         playback_wall: Instant,
@@ -721,6 +935,15 @@ impl AudioSink {
     pub fn stats(&self) -> AudioStats {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.stats(self.format.sample_rate)
+    }
+
+    /// Saca los eventos pendientes (los imprime el hilo de audio, nunca el
+    /// callback de tiempo real). El segundo valor cuenta eventos perdidos por
+    /// desbordar la cola desde la última llamada.
+    pub fn take_events(&self) -> (Vec<AudioEvent>, u64) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let lost = std::mem::take(&mut state.events_lost);
+        (state.events.drain(..).collect(), lost)
     }
 
     /// Rellena `out` (intercalado, `format().channels`) con el audio que debe
@@ -1063,6 +1286,61 @@ mod tests {
         }
         assert!(state.jitter_target_us < raised);
         assert_eq!(state.jitter_target_us, AUDIO_JITTER_US);
+    }
+
+    #[test]
+    fn silence_is_reported_once_with_duration_and_reason() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        let mut out = vec![0.0; 10];
+        let mut next_push = 0_u64;
+        for tick in 0..300_u64 {
+            let now_ms = tick * 10;
+            // Hueco de red: nada llega entre 1.0 s y 1.6 s.
+            while next_push <= now_ms && !(1000..1600).contains(&now_ms) {
+                let pts = (next_push as i64) * 1000 - AUDIO_LATENCY_US;
+                sink.push(pts, &tone(128, 1, next_push as f32));
+                next_push += 128;
+            }
+            render(&sink, &mut out, start + Duration::from_millis(now_ms + 5));
+        }
+        let (events, lost) = sink.take_events();
+        assert_eq!(lost, 0);
+        let silences: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event.kind {
+                AudioEventKind::Silence {
+                    duration_ms,
+                    reason,
+                    ..
+                } if duration_ms >= 50.0 => Some((event.at_s, duration_ms, reason)),
+                _ => None,
+            })
+            .collect();
+        // El arnés produce microcortes de ~3 ms; solo interesa el del hueco.
+        assert_eq!(silences.len(), 1, "{events:?}");
+        let (at_s, duration_ms, reason) = silences[0];
+        assert_eq!(reason, "empty");
+        assert!((1.0..1.6).contains(&at_s), "at {at_s}");
+        assert!((100.0..600.0).contains(&duration_ms), "dur {duration_ms}");
+        assert!(sink.take_events().0.is_empty());
+    }
+
+    #[test]
+    fn pts_jump_and_reset_are_reported() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        sink.push(0, &tone(128, 1, 0.0));
+        sink.push(-1_000_000, &tone(128, 1, 0.0));
+        sink.reset();
+        let (events, _) = sink.take_events();
+        assert!(matches!(
+            events[0].kind,
+            AudioEventKind::PtsJump { delta_ms, cleared_ms }
+                if delta_ms < -1000.0 && cleared_ms == 128.0
+        ));
+        assert_eq!(events[1].kind, AudioEventKind::Reset);
+        assert!(events[1].to_string().contains("reset"));
     }
 
     #[test]

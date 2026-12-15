@@ -543,6 +543,13 @@ fn audio_loop(
                     let samples = &plane[..count];
                     let chunk_pts = decoded.timestamp().unwrap_or(media.pts_us);
                     sink.push(chunk_pts, samples);
+                    let (events, lost) = sink.take_events();
+                    for event in events {
+                        eprintln!("audio-event: {event}");
+                    }
+                    if lost > 0 {
+                        eprintln!("audio-event: {lost} eventos perdidos (cola llena)");
+                    }
                     chunks += 1;
                     samples_total += samples.len() as u64;
                     if last_report.elapsed() >= Duration::from_secs(5) {
