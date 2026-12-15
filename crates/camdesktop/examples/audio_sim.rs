@@ -65,6 +65,8 @@ struct Options {
     period_us: i64,
     device_delay_us: i64,
     decode_delay_us: i64,
+    inject_gaps: Vec<(i64, i64, i64)>,
+    timeline: Option<(i64, i64)>,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -77,6 +79,8 @@ fn parse_options() -> Result<Options, String> {
         period_us: 10_000,
         device_delay_us: 20_000,
         decode_delay_us: 2_000,
+        inject_gaps: Vec::new(),
+        timeline: None,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -107,6 +111,34 @@ fn parse_options() -> Result<Options, String> {
             "--period-ms" => options.period_us = ms(value()?)?,
             "--device-delay-ms" => options.device_delay_us = ms(value()?)?,
             "--decode-delay-ms" => options.decode_delay_us = ms(value()?)?,
+            "--inject-gap" => {
+                let text = value()?;
+                let parts: Vec<&str> = text.split(':').collect();
+                if !(2..=3).contains(&parts.len()) {
+                    return Err(format!("--inject-gap SEG:MS[:DRENAJE_MS], no {text}"));
+                }
+                let at = parts[0]
+                    .parse::<f64>()
+                    .map_err(|_| format!("segundo inválido: {}", parts[0]))?;
+                let len = ms(parts[1].to_string())?;
+                let drain = match parts.get(2) {
+                    Some(value) => ms(value.to_string())?,
+                    None => 0,
+                };
+                options.inject_gaps.push(((at * 1e6) as i64, len, drain));
+            }
+            "--timeline" => {
+                let text = value()?;
+                let (from, to) = text
+                    .split_once(':')
+                    .ok_or(format!("--timeline DESDE:HASTA, no {text}"))?;
+                let parse = |v: &str| {
+                    v.parse::<f64>()
+                        .map(|v| (v * 1e6) as i64)
+                        .map_err(|_| format!("segundo inválido: {v}"))
+                };
+                options.timeline = Some((parse(from)?, parse(to)?));
+            }
             flag if flag.starts_with("--") => return Err(format!("opción desconocida: {flag}")),
             path => options.traces.push(path.to_string()),
         }
@@ -118,6 +150,24 @@ fn parse_options() -> Result<Options, String> {
         return Err("period-ms > 0 y channels 1|2".into());
     }
     Ok(options)
+}
+
+/// Simula un atasco de red: nada llega en `[at, at+len)`. Lo retenido se
+/// entrega a partir de `at+len`: de golpe (`drain = 0`) o repartido
+/// linealmente en `drain` µs, como un enlace WiFi que se recupera despacio.
+/// Los paquetes que ya iban a llegar en esa ventana de drenaje no se adelantan.
+fn inject_gap(trace: &mut Trace, at: i64, len: i64, drain: i64) {
+    let release = at + len;
+    let end = release + drain;
+    for event in &mut trace.events {
+        if let Event::Packet { arrival_us, .. } = event
+            && (at..end).contains(arrival_us)
+        {
+            // Mapeo lineal de [at, end) a [release, end): monótono.
+            let progress = (*arrival_us - at) as f64 / (end - at) as f64;
+            *arrival_us = release + (progress * drain as f64) as i64;
+        }
+    }
 }
 
 fn load_trace(path: &str) -> Result<Trace, String> {
@@ -271,6 +321,7 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
     let mut counted_callbacks = 0_u64;
     let mut base_stats: Option<AudioStats> = None;
 
+    let mut timeline_prev: Option<AudioStats> = None;
     let mut now_us = 0_i64;
     while now_us <= end_us {
         while index < trace.events.len() {
@@ -355,6 +406,41 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
             Duration::from_micros(options.device_delay_us as u64),
         );
         let stats = sink.stats();
+        if let Some((from, to)) = options.timeline
+            && (from..=to).contains(&now_us)
+            && now_us % 100_000 < options.period_us
+        {
+            let delta = |now: u64, before: Option<u64>| {
+                frames_ms(now.saturating_sub(before.unwrap_or(now)), options.rate)
+            };
+            println!(
+                "   t={:7.2}s queue={:5.0} err={:6.0} target={:4.0} rate={:.3} catchup={:5} empty={:4.0} wait={:4.0} wsola={:3.0} drop={:4.0} seeks={}",
+                now_us as f64 / 1e6,
+                stats.queue_ms,
+                stats.last_error_us as f64 / 1000.0,
+                stats.target_ms,
+                stats.step,
+                stats.catchup,
+                delta(
+                    stats.underrun_empty_frames,
+                    timeline_prev.map(|p: AudioStats| p.underrun_empty_frames)
+                ),
+                delta(
+                    stats.underrun_wait_frames,
+                    timeline_prev.map(|p: AudioStats| p.underrun_wait_frames)
+                ),
+                delta(
+                    stats.underrun_wsola_frames,
+                    timeline_prev.map(|p: AudioStats| p.underrun_wsola_frames)
+                ),
+                delta(
+                    stats.dropped_frames,
+                    timeline_prev.map(|p: AudioStats| p.dropped_frames)
+                ),
+                stats.seeks
+            );
+            timeline_prev = Some(stats);
+        }
         if now_us >= STARTUP_SKIP_US {
             let base_stats = *base_stats.get_or_insert(stats);
             let _ = base_stats;
@@ -605,6 +691,10 @@ fn main() {
                 std::process::exit(1);
             }
         };
+        let mut trace = trace;
+        for &(at, len, drain) in &options.inject_gaps {
+            inject_gap(&mut trace, at, len, drain);
+        }
         summarize_trace(path, &trace);
         print_header();
         for &(live, pts) in &variants {
