@@ -206,11 +206,12 @@ impl App {
         if let Some(pipeline) = &self.pipeline {
             let generation = pipeline.generation.load(Ordering::Relaxed);
             if generation != self.generation {
+                // El audio lo resetea el hilo de audio al recibir el primer
+                // paquete de la nueva generación, en orden con los datos. Un
+                // reset desde aquí depende del repintado de la UI y puede
+                // vaciar la cola con el audio nuevo ya sonando.
                 self.generation = generation;
                 self.queue.clear();
-                if let Some(audio) = &self.audio {
-                    audio.sink.reset();
-                }
             }
             while pipeline.fallback_rx.try_recv().is_ok() {
                 fallback = true;
