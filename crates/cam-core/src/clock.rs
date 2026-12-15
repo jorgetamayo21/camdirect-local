@@ -1,4 +1,5 @@
-use std::time::Instant;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy)]
 pub struct StreamClock {
@@ -55,6 +56,86 @@ impl LiveTimeline {
             .as_micros()
             .min(i64::MAX as u128) as i64;
         self.pts_us.saturating_add(elapsed)
+    }
+}
+
+/// Ventana para estimar el tránsito mínimo (offset máximo pts - llegada).
+const PLAYOUT_WINDOW: Duration = Duration::from_secs(10);
+/// Velocidad máxima de cambio del offset estimado, relativa al tiempo de pared
+/// (0.05 = 50 ms por segundo). Evita saltos bruscos del reloj de reproducción.
+const PLAYOUT_SLEW_RATIO: f64 = 0.05;
+/// Si el offset observado se aleja más que esto, se asume discontinuidad de
+/// timestamps y se reinicia la estimación.
+const PLAYOUT_RESET_US: i64 = 2_000_000;
+
+/// Reloj de reproducción en vivo, robusto al jitter de red.
+///
+/// Mapea PTS de la cámara a tiempo local con `offset = pts - llegada`. El
+/// paquete que llega antes (tránsito mínimo) define la referencia: se usa el
+/// máximo del offset en una ventana deslizante, y el valor publicado se mueve
+/// hacia él con slew limitado. Un paquete que llega tarde no mueve el reloj,
+/// a diferencia de reanclar `LiveTimeline` en cada paquete.
+#[derive(Debug, Clone)]
+pub struct PlayoutClock {
+    origin: Instant,
+    window: VecDeque<(i64, i64)>,
+    estimate: Option<i64>,
+    last_arrival_us: i64,
+}
+
+impl PlayoutClock {
+    pub fn new(origin: Instant) -> Self {
+        Self {
+            origin,
+            window: VecDeque::new(),
+            estimate: None,
+            last_arrival_us: 0,
+        }
+    }
+
+    /// Registra un paquete y devuelve la línea temporal suavizada.
+    pub fn observe(&mut self, arrival: Instant, pts_us: i64) -> LiveTimeline {
+        let arrival_us = arrival
+            .saturating_duration_since(self.origin)
+            .as_micros()
+            .min(i64::MAX as u128) as i64;
+        let offset = pts_us.saturating_sub(arrival_us);
+        if self
+            .estimate
+            .is_some_and(|estimate| (offset - estimate).abs() > PLAYOUT_RESET_US)
+        {
+            self.window.clear();
+            self.estimate = None;
+        }
+        while self
+            .window
+            .back()
+            .is_some_and(|&(_, value)| value <= offset)
+        {
+            self.window.pop_back();
+        }
+        self.window.push_back((arrival_us, offset));
+        let horizon = arrival_us.saturating_sub(PLAYOUT_WINDOW.as_micros() as i64);
+        while self.window.front().is_some_and(|&(at, _)| at < horizon) {
+            self.window.pop_front();
+        }
+        let target = self.window.front().map_or(offset, |&(_, value)| value);
+        let estimate = match self.estimate {
+            None => target,
+            Some(current) => {
+                let elapsed = arrival_us.saturating_sub(self.last_arrival_us).max(0);
+                let slew = (elapsed as f64 * PLAYOUT_SLEW_RATIO).round() as i64;
+                current + (target - current).clamp(-slew, slew)
+            }
+        };
+        self.estimate = Some(estimate);
+        self.last_arrival_us = arrival_us;
+        LiveTimeline::new(arrival, arrival_us.saturating_add(estimate))
+    }
+
+    /// Offset publicado (pts - llegada), en µs desde `origin`.
+    pub fn offset_us(&self) -> Option<i64> {
+        self.estimate
     }
 }
 
@@ -119,6 +200,56 @@ mod tests {
             timeline.pts_at(start + Duration::from_millis(25)),
             1_025_000
         );
+    }
+
+    fn ms(value: u64) -> Duration {
+        Duration::from_millis(value)
+    }
+
+    #[test]
+    fn playout_ignores_late_packets() {
+        let start = Instant::now();
+        let mut clock = PlayoutClock::new(start);
+        clock.observe(start, 0);
+        // 70 ms de PTS, pero llega 300 ms tarde: no debe retrasar el reloj.
+        let live = clock.observe(start + ms(370), 70_000);
+        assert_eq!(clock.offset_us(), Some(0));
+        assert_eq!(live.pts_at(start + ms(370)), 370_000);
+    }
+
+    #[test]
+    fn playout_moves_toward_earlier_arrivals_with_slew() {
+        let start = Instant::now();
+        let mut clock = PlayoutClock::new(start);
+        clock.observe(start, 0);
+        // Llega 100 ms "antes": el offset sube, limitado a 5 % de 100 ms.
+        clock.observe(start + ms(100), 200_000);
+        assert_eq!(clock.offset_us(), Some(5_000));
+        for step in 2..=40_u64 {
+            clock.observe(start + ms(100 * step), 100_000 * step as i64 + 100_000);
+        }
+        assert_eq!(clock.offset_us(), Some(100_000));
+    }
+
+    #[test]
+    fn playout_forgets_old_minimum_after_window() {
+        let start = Instant::now();
+        let mut clock = PlayoutClock::new(start);
+        clock.observe(start, 0);
+        // A partir de aquí todo llega 200 ms más tarde (deriva/cambio de ruta).
+        for step in 1..=200_u64 {
+            clock.observe(start + ms(100 * step + 200), 100_000 * step as i64);
+        }
+        assert_eq!(clock.offset_us(), Some(-200_000));
+    }
+
+    #[test]
+    fn playout_resets_on_timestamp_discontinuity() {
+        let start = Instant::now();
+        let mut clock = PlayoutClock::new(start);
+        clock.observe(start, 0);
+        clock.observe(start + ms(100), 60_000_000);
+        assert_eq!(clock.offset_us(), Some(59_900_000));
     }
 
     #[test]

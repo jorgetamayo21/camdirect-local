@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use cam_core::adts::AdtsHeader;
-use cam_core::clock::{LiveTimeline, RtpClock};
+use cam_core::clock::{PlayoutClock, RtpClock};
 use cam_core::config::CameraConfig;
 use cam_core::h264::to_annexb;
 use cam_core::stream::CameraStream;
@@ -143,6 +143,9 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
             match CameraStream::open(&config) {
                 Ok(mut stream) => {
                     let mut clock = RtpClock::new(1_000_000);
+                    // Reloj de reproducción suavizado: un paquete que llega
+                    // tarde no retrasa la referencia del audio/vídeo.
+                    let mut playout = PlayoutClock::new(Instant::now());
                     if let Some(sink) = &sink {
                         sink.set_live(None);
                     }
@@ -183,10 +186,9 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                                 payload: packet.payload,
                             };
                             if let Some(sink) = &sink {
-                                sink.set_live(Some(LiveTimeline::new(
-                                    media.received_at,
-                                    media.pts_us,
-                                )));
+                                sink.set_live(Some(
+                                    playout.observe(media.received_at, media.pts_us),
+                                ));
                             }
                             let _ = video_tx.try_send(media);
                         } else if Some(packet.payload_type) == audio_pt {

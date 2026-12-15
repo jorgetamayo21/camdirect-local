@@ -9,26 +9,28 @@
 //!   pts=raw     : PTS de audio de la cámara tal cual (app actual)
 //!   pts=cont    : PTS de audio continuo por conteo de muestras
 //!
-//! Opciones: --live raw|smooth  --pts raw|cont  --rate 48000  --period-ms 10
+//! Opciones: --live raw|smooth|smooth-av  --pts raw|cont  --rate 48000  --period-ms 10
 //!           --device-delay-ms 20  --decode-delay-ms 2  --channels 2
 
 use std::collections::VecDeque;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use cam_core::clock::LiveTimeline;
+use cam_core::clock::{LiveTimeline, PlayoutClock};
 use camdesktop::audio::{AudioFormat, AudioSink, AudioStats};
 
 const AAC_RATE: u32 = 8_000;
-const SMOOTH_WINDOW_US: i64 = 10_000_000;
-const SMOOTH_SLEW_US: i64 = 5_000;
 const CONT_RESYNC_US: i64 = 250_000;
 const STARTUP_SKIP_US: i64 = 5_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LiveMode {
+    /// `LiveTimeline` reanclada con cada paquete de vídeo (app hasta 0.1.x).
     Raw,
+    /// `PlayoutClock` alimentado con paquetes de vídeo.
     Smooth,
+    /// `PlayoutClock` alimentado con vídeo y audio.
+    SmoothAv,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,6 +91,7 @@ fn parse_options() -> Result<Options, String> {
                 options.live = Some(match value()?.as_str() {
                     "raw" => LiveMode::Raw,
                     "smooth" => LiveMode::Smooth,
+                    "smooth-av" => LiveMode::SmoothAv,
                     other => return Err(format!("--live inválido: {other}")),
                 })
             }
@@ -179,56 +182,18 @@ impl SimRtpClock {
     }
 }
 
-/// Offset pts-llegada suavizado: máximo en ventana deslizante (= tránsito
-/// mínimo), aplicado con un slew acotado por paquete.
-struct SmoothOffset {
-    window: VecDeque<(i64, i64)>,
-    estimate: Option<i64>,
-}
-
-impl SmoothOffset {
-    fn update(&mut self, arrival_us: i64, pts_us: i64) -> i64 {
-        let offset = pts_us - arrival_us;
-        while self
-            .window
-            .back()
-            .is_some_and(|&(_, value)| value <= offset)
-        {
-            self.window.pop_back();
-        }
-        self.window.push_back((arrival_us, offset));
-        while self
-            .window
-            .front()
-            .is_some_and(|&(at, _)| at < arrival_us - SMOOTH_WINDOW_US)
-        {
-            self.window.pop_front();
-        }
-        let target = self.window.front().map_or(offset, |&(_, value)| value);
-        let estimate = match self.estimate {
-            None => target,
-            Some(current) => current + (target - current).clamp(-SMOOTH_SLEW_US, SMOOTH_SLEW_US),
-        };
-        self.estimate = Some(estimate);
-        estimate
-    }
-}
-
 struct Connection {
     clock: SimRtpClock,
-    smooth: SmoothOffset,
+    playout: PlayoutClock,
     next_audio_pts: Option<i64>,
     min_transit_us: i64,
 }
 
 impl Connection {
-    fn new() -> Self {
+    fn new(origin: Instant) -> Self {
         Self {
             clock: SimRtpClock { base: None },
-            smooth: SmoothOffset {
-                window: VecDeque::new(),
-                estimate: None,
-            },
+            playout: PlayoutClock::new(origin),
             next_audio_pts: None,
             min_transit_us: i64::MAX,
         }
@@ -290,7 +255,7 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
 
     // Audio decodificado pendiente de entregar al sink (llegada + decode).
     let mut pending: VecDeque<(i64, i64, u32)> = VecDeque::new();
-    let mut connection = Connection::new();
+    let mut connection = Connection::new(base);
     let mut phase = 0.0;
     let mut out = vec![
         0.0_f32;
@@ -314,7 +279,7 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
                     sink.set_live(None);
                     sink.reset();
                     pending.clear();
-                    connection = Connection::new();
+                    connection = Connection::new(base);
                 }
                 Event::Packet {
                     arrival_us,
@@ -332,14 +297,18 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
                     let pts = connection.clock.pts_us(rtp_ts, arrival_us);
                     connection.min_transit_us = connection.min_transit_us.min(arrival_us - pts);
                     if pt == trace.video_pt {
-                        let live_pts = match live_mode {
-                            LiveMode::Raw => pts,
-                            LiveMode::Smooth => {
-                                arrival_us + connection.smooth.update(arrival_us, pts)
+                        let live = match live_mode {
+                            LiveMode::Raw => LiveTimeline::new(at(arrival_us), pts),
+                            LiveMode::Smooth | LiveMode::SmoothAv => {
+                                connection.playout.observe(at(arrival_us), pts)
                             }
                         };
-                        sink.set_live(Some(LiveTimeline::new(at(arrival_us), live_pts)));
+                        sink.set_live(Some(live));
                     } else if pt == trace.audio_pt && aac_samples > 0 {
+                        if live_mode == LiveMode::SmoothAv {
+                            let live = connection.playout.observe(at(arrival_us), pts);
+                            sink.set_live(Some(live));
+                        }
                         let audio_pts = match pts_mode {
                             PtsMode::Raw => pts,
                             PtsMode::Continuous => {
@@ -615,12 +584,17 @@ fn main() {
     let variants: Vec<(LiveMode, PtsMode)> = match (options.live, options.pts) {
         (Some(live), Some(pts)) => vec![(live, pts)],
         (Some(live), None) => vec![(live, PtsMode::Raw), (live, PtsMode::Continuous)],
-        (None, Some(pts)) => vec![(LiveMode::Raw, pts), (LiveMode::Smooth, pts)],
+        (None, Some(pts)) => vec![
+            (LiveMode::Raw, pts),
+            (LiveMode::Smooth, pts),
+            (LiveMode::SmoothAv, pts),
+        ],
         (None, None) => vec![
             (LiveMode::Raw, PtsMode::Raw),
             (LiveMode::Raw, PtsMode::Continuous),
             (LiveMode::Smooth, PtsMode::Raw),
             (LiveMode::Smooth, PtsMode::Continuous),
+            (LiveMode::SmoothAv, PtsMode::Raw),
         ],
     };
     for path in &options.traces {
@@ -636,10 +610,10 @@ fn main() {
         for &(live, pts) in &variants {
             let name = format!(
                 "live={} pts={}",
-                if live == LiveMode::Raw {
-                    "raw"
-                } else {
-                    "smooth"
+                match live {
+                    LiveMode::Raw => "raw",
+                    LiveMode::Smooth => "smooth",
+                    LiveMode::SmoothAv => "smooth-av",
                 },
                 if pts == PtsMode::Raw { "raw" } else { "cont" }
             );

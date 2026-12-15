@@ -9,7 +9,7 @@ pub mod sdp;
 pub mod stream;
 
 pub use adts::AdtsHeader;
-pub use clock::RtpClock;
+pub use clock::{PlayoutClock, RtpClock};
 pub use config::CameraConfig;
 pub use error::{Error, Result};
 pub use h264::to_annexb;
