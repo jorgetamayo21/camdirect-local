@@ -67,6 +67,10 @@ const PLAYOUT_SLEW_RATIO: f64 = 0.05;
 /// Si el offset observado se aleja más que esto, se asume discontinuidad de
 /// timestamps y se reinicia la estimación.
 const PLAYOUT_RESET_US: i64 = 2_000_000;
+/// Al conectar, la cámara entrega de golpe media atrasada. Durante este
+/// tiempo el offset puede subir sin límite de slew (adelantar el reloj), para
+/// no arrastrar esa latencia inicial durante decenas de segundos.
+const PLAYOUT_WARMUP: Duration = Duration::from_secs(3);
 
 /// Reloj de reproducción en vivo, robusto al jitter de red.
 ///
@@ -81,6 +85,7 @@ pub struct PlayoutClock {
     window: VecDeque<(i64, i64)>,
     estimate: Option<i64>,
     last_arrival_us: i64,
+    warmup_until_us: i64,
 }
 
 impl PlayoutClock {
@@ -90,6 +95,7 @@ impl PlayoutClock {
             window: VecDeque::new(),
             estimate: None,
             last_arrival_us: 0,
+            warmup_until_us: 0,
         }
     }
 
@@ -106,6 +112,7 @@ impl PlayoutClock {
         {
             self.window.clear();
             self.estimate = None;
+            // `estimate = None` reabre el warmup en la siguiente rama.
         }
         while self
             .window
@@ -121,7 +128,11 @@ impl PlayoutClock {
         }
         let target = self.window.front().map_or(offset, |&(_, value)| value);
         let estimate = match self.estimate {
-            None => target,
+            None => {
+                self.warmup_until_us = arrival_us.saturating_add(PLAYOUT_WARMUP.as_micros() as i64);
+                target
+            }
+            Some(current) if arrival_us < self.warmup_until_us && target > current => target,
             Some(current) => {
                 let elapsed = arrival_us.saturating_sub(self.last_arrival_us).max(0);
                 let slew = (elapsed as f64 * PLAYOUT_SLEW_RATIO).round() as i64;
@@ -218,15 +229,30 @@ mod tests {
     }
 
     #[test]
+    fn playout_jumps_forward_during_warmup() {
+        let start = Instant::now();
+        let mut clock = PlayoutClock::new(start);
+        // Ráfaga inicial: el primer paquete llega con 1 s de atraso.
+        clock.observe(start, -1_000_000);
+        clock.observe(start + ms(500), 500_000);
+        assert_eq!(clock.offset_us(), Some(0));
+    }
+
+    #[test]
     fn playout_moves_toward_earlier_arrivals_with_slew() {
         let start = Instant::now();
         let mut clock = PlayoutClock::new(start);
         clock.observe(start, 0);
+        // Fuera del warmup inicial.
+        clock.observe(start + ms(3_000), 3_000_000);
         // Llega 100 ms "antes": el offset sube, limitado a 5 % de 100 ms.
-        clock.observe(start + ms(100), 200_000);
+        clock.observe(start + ms(3_100), 3_200_000);
         assert_eq!(clock.offset_us(), Some(5_000));
         for step in 2..=40_u64 {
-            clock.observe(start + ms(100 * step), 100_000 * step as i64 + 100_000);
+            clock.observe(
+                start + ms(3_000 + 100 * step),
+                3_000_000 + 100_000 * step as i64 + 100_000,
+            );
         }
         assert_eq!(clock.offset_us(), Some(100_000));
     }
