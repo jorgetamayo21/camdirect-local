@@ -308,6 +308,10 @@ impl AudioState {
         let Some(track) = self.silence.take() else {
             return;
         };
+        // Cortes de unas pocas muestras no son audibles: no ensucian el log.
+        if track.duration_us < 1_000 {
+            return;
+        }
         let saved = self.last_wall;
         self.last_wall = Some(track.started_at);
         self.emit(AudioEventKind::Silence {
