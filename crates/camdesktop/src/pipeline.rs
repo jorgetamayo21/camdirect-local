@@ -16,6 +16,8 @@ use crate::audio::AudioSink;
 
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(4);
 const FAILURE_LIMIT: u32 = 2;
+const RETRY_BASE: Duration = Duration::from_millis(500);
+const RETRY_MAX: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 struct MediaPacket {
@@ -137,11 +139,16 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
         let mut max_audio_gap_ms = 0_u128;
         let mut audio_packets = 0_u64;
         let mut last_net_report = Instant::now();
+        // Se conserva entre conexiones: el hueco de una reconexión también cuenta.
+        let mut last_audio_arrival: Option<Instant> = None;
+        // Último paquete de media de la conexión anterior, para medir el corte.
+        let mut outage_since: Option<Instant> = None;
         while !stop.load(Ordering::Relaxed) {
             set_status(&status, "conectando");
             let media_seen;
             match CameraStream::open(&config) {
                 Ok(mut stream) => {
+                    let connected_at = Instant::now();
                     let mut clock = RtpClock::new(1_000_000);
                     // Reloj de reproducción suavizado: un paquete que llega
                     // tarde no retrasa la referencia del audio/vídeo.
@@ -156,10 +163,14 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                     let mut last_media = Instant::now();
                     let mut got_media = false;
                     let mut disconnected = false;
-                    let mut last_audio_arrival: Option<Instant> = None;
+                    let mut reported_skipped = 0_u64;
                     while !stop.load(Ordering::Relaxed) {
                         if last_media.elapsed() >= MEDIA_TIMEOUT {
-                            eprintln!("stream: sin datos, reconectando");
+                            eprintln!(
+                                "stream: sin media durante {} ms (conexión de {:.1} s), reconectando",
+                                last_media.elapsed().as_millis(),
+                                connected_at.elapsed().as_secs_f64()
+                            );
                             set_status(&status, "sin datos: reconectando");
                             disconnected = true;
                             break;
@@ -167,6 +178,12 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                         let packet = match stream.recv() {
                             Ok(packet) => packet,
                             Err(err) => {
+                                eprintln!(
+                                    "stream: desconexión ({}) tras {:.1} s de conexión, {} ms desde la última media: {err}",
+                                    disconnect_cause(&err),
+                                    connected_at.elapsed().as_secs_f64(),
+                                    last_media.elapsed().as_millis()
+                                );
                                 set_status(&status, format!("reconectando: {err}"));
                                 disconnected = true;
                                 break;
@@ -176,6 +193,12 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                             || Some(packet.payload_type) == audio_pt;
                         if is_media {
                             last_media = Instant::now();
+                            if !got_media && let Some(since) = outage_since.take() {
+                                eprintln!(
+                                    "stream: reconectado, {} ms sin media",
+                                    since.elapsed().as_millis()
+                                );
+                            }
                             got_media = true;
                         }
                         if packet.payload_type == video_pt {
@@ -212,17 +235,29 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                                     "net: audio_packets={audio_packets} max_gap_ms={max_audio_gap_ms}"
                                 );
                             }
+                            let skipped = stream.skipped_packets();
+                            if skipped > reported_skipped {
+                                eprintln!(
+                                    "stream: {} paquetes RTP inválidos descartados (total {skipped})",
+                                    skipped - reported_skipped
+                                );
+                                reported_skipped = skipped;
+                            }
                             audio_packets = 0;
                             max_audio_gap_ms = 0;
                             last_net_report = Instant::now();
                         }
                     }
                     media_seen = got_media;
+                    if got_media && outage_since.is_none() {
+                        outage_since = Some(last_media);
+                    }
                     if !disconnected {
                         break;
                     }
                 }
                 Err(err) => {
+                    eprintln!("stream: no se pudo conectar: {err}");
                     set_status(&status, format!("reconectando: {err}"));
                     media_seen = false;
                 }
@@ -239,12 +274,40 @@ fn spawn_network(args: NetworkArgs) -> JoinHandle<()> {
                 let _ = fallback_tx.try_send(());
                 return;
             }
-            if stop.load(Ordering::Relaxed) {
-                break;
+            let delay = retry_delay(failures);
+            let wake = Instant::now() + delay;
+            while !stop.load(Ordering::Relaxed) && Instant::now() < wake {
+                thread::sleep(Duration::from_millis(50).min(wake - Instant::now()));
             }
-            thread::sleep(Duration::from_secs(2));
         }
     })
+}
+
+/// Espera antes de reconectar. Si la conexión anterior entregó media
+/// (`failures == 0`), se reintenta enseguida; si no, 0.5 s, 1 s y luego 2 s.
+fn retry_delay(failures: u32) -> Duration {
+    match failures {
+        0 => Duration::ZERO,
+        n => RETRY_BASE
+            .saturating_mul(1 << (n - 1).min(8))
+            .min(RETRY_MAX),
+    }
+}
+
+fn disconnect_cause(err: &cam_core::Error) -> &'static str {
+    match err {
+        cam_core::Error::Io(io) => match io.kind() {
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "timeout de lectura",
+            std::io::ErrorKind::UnexpectedEof => "la cámara cerró la conexión",
+            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted => {
+                "conexión reiniciada"
+            }
+            _ => "error de E/S",
+        },
+        cam_core::Error::Protocol(_) => "protocolo",
+        cam_core::Error::Http(_) => "http",
+        cam_core::Error::Config(_) => "config",
+    }
 }
 
 fn spawn_video(
@@ -553,4 +616,28 @@ struct Resampler {
     key: (format::Sample, ChannelLayout, u32),
     output_layout: ChannelLayout,
     context: software::resampling::Context,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_is_immediate_after_a_working_connection() {
+        assert_eq!(retry_delay(0), Duration::ZERO);
+        assert_eq!(retry_delay(1), Duration::from_millis(500));
+        assert_eq!(retry_delay(2), Duration::from_secs(1));
+        assert_eq!(retry_delay(3), Duration::from_secs(2));
+        assert_eq!(retry_delay(30), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn classifies_disconnect_causes() {
+        let timeout = cam_core::Error::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+        assert_eq!(disconnect_cause(&timeout), "timeout de lectura");
+        let eof = cam_core::Error::Io(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+        assert_eq!(disconnect_cause(&eof), "la cámara cerró la conexión");
+        let protocol = cam_core::Error::Protocol("x".into());
+        assert_eq!(disconnect_cause(&protocol), "protocolo");
+    }
 }

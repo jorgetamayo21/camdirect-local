@@ -11,6 +11,7 @@ const MAX_PACKET_SIZE: u32 = 16 * 1024 * 1024;
 pub struct CameraStream {
     reader: BufReader<Box<dyn Read + Send>>,
     pub info: SdpInfo,
+    skipped: u64,
 }
 
 impl CameraStream {
@@ -23,10 +24,23 @@ impl CameraStream {
             .set("Authorization", &config.authorization_header())
             .call()
             .map_err(|err| Error::Http(err.to_string()))?;
-        let reader: Box<dyn Read + Send> = Box::new(response.into_reader());
+        Self::from_reader(Box::new(response.into_reader()))
+    }
+
+    /// Lee la cabecera SDP de un cuerpo `/livestream/NN` ya abierto.
+    pub fn from_reader(reader: Box<dyn Read + Send>) -> Result<Self> {
         let mut reader = BufReader::with_capacity(512, reader);
         let info = read_sdp(&mut reader)?;
-        Ok(Self { reader, info })
+        Ok(Self {
+            reader,
+            info,
+            skipped: 0,
+        })
+    }
+
+    /// Paquetes descartados por RTP inválido desde que se abrió el stream.
+    pub fn skipped_packets(&self) -> u64 {
+        self.skipped
     }
 
     pub fn recv(&mut self) -> Result<RtpPacket> {
@@ -48,7 +62,12 @@ impl CameraStream {
             }
             let mut packet = vec![0_u8; size as usize];
             self.reader.read_exact(&mut packet)?;
-            return RtpPacket::parse(&packet);
+            // La trama está bien delimitada: un RTP inválido se descarta sin
+            // perder la sincronía ni la conexión.
+            match RtpPacket::parse(&packet) {
+                Ok(packet) => return Ok(packet),
+                Err(_) => self.skipped = self.skipped.saturating_add(1),
+            }
         }
     }
 }
@@ -71,4 +90,40 @@ fn read_sdp<R: BufRead>(reader: &mut R) -> Result<SdpInfo> {
         }
     }
     SdpInfo::parse_lines(lines.iter().map(String::as_str))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn frame(rtp: &[u8]) -> Vec<u8> {
+        let mut data = vec![0x24, 0, 0, 0];
+        data.extend_from_slice(&(rtp.len() as u32).to_be_bytes());
+        data.extend_from_slice(rtp);
+        data
+    }
+
+    fn stream(body: Vec<u8>) -> CameraStream {
+        let mut data = b"Session: 8\r\nm=video 96 H264/90000/640/360\r\n\r\n".to_vec();
+        data.extend(body);
+        CameraStream::from_reader(Box::new(Cursor::new(data))).expect("sdp")
+    }
+
+    #[test]
+    fn skips_invalid_rtp_without_losing_sync() {
+        let mut body = frame(&[0x00; 12]);
+        body.extend(frame(&[0x80, 96, 0, 7, 0, 0, 0, 1, 0, 0, 0, 0, 0xAB]));
+        let mut stream = stream(body);
+        let packet = stream.recv().expect("rtp");
+        assert_eq!(packet.sequence, 7);
+        assert_eq!(packet.payload, [0xAB]);
+        assert_eq!(stream.skipped_packets(), 1);
+    }
+
+    #[test]
+    fn bad_frame_marker_is_an_error() {
+        let mut stream = stream(vec![0x00; 8]);
+        assert!(matches!(stream.recv(), Err(Error::Protocol(_))));
+    }
 }
