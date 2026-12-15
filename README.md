@@ -5,9 +5,10 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 
 ## Estado
 
-Release estable `v0.1.0` publicada: Linux AppImage con FFmpeg LGPL y paquete Arch.
-Estabilidad HD/audio en curso: catch-up WSOLA, buffer adaptativo y diagnóstico de
-entrega de red. La app es Rust + egui + FFmpeg, con PTZ por mouse y flechas del
+Release estable `v0.1.1`: Linux AppImage con FFmpeg LGPL y paquete Arch
+([Releases](https://github.com/jorgetamayo21/camdirect-local/releases)). Audio con
+reloj de reproducción suavizado, catch-up WSOLA, buffer adaptativo y registro de
+eventos de audio/red. La app es Rust + egui + FFmpeg, con PTZ por mouse y flechas del
 teclado. Los prototipos Python/JS quedan como referencia.
 
 Objetivo v1 (Linux):

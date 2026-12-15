@@ -17,7 +17,7 @@ cd packaging/arch
 makepkg -si
 ```
 
-El paquete descarga el tarball del release `v0.1.0` desde GitHub y verifica su
+El paquete descarga el tarball del release `v$pkgver` desde GitHub y verifica su
 `sha256`. Para una versión nueva, actualizar `pkgver` y el checksum con
 `updpkgsums` después de publicar el release.
 

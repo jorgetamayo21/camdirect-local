@@ -6,20 +6,15 @@ no se publica como paquete rolling.
 
 ## Estado publicado
 
-- `v0.1.0` (2026-12-14): primer release estable.
-  - Tag anotado en `e05d469`; commit de checksum en `main`: `783fdac`.
-  - Assets: `CamDirectLocal-0.1.0-x86_64.AppImage`,
-    `CamDirectLocal-0.1.0-x86_64.AppImage.sha256`,
-    `camdirect-local-0.1.0.tar.gz`.
-  - SHA256 AppImage: `1d88ae926f74a55f6b2b5f6a7215169ebce116c2db195a1e79826634e39805e0`.
-  - SHA256 tarball PKGBUILD: `007cae46c348b910e20a5d8b38a3920a6bee77766e50c86809fd5130fbf7a3db`.
-- Después de `v0.1.0` se agregaron en `main` fixes de audio sin release:
-  `704ef8a` y `18abaa1`. No forman parte de `v0.1.0`.
-- El repo GitHub es privado: las URLs de assets sin autenticación devuelven 404.
-  Para `makepkg`, descargar primero el tarball con
-  `gh release download v0.1.0 --pattern camdirect-local-0.1.0.tar.gz -O camdirect-local-0.1.0.tar.gz`
-  dentro de `packaging/arch/` (makepkg usa el archivo local y valida SHA256), o
-  hacer público el repositorio.
+- `v0.1.1` (2026-12-15): primer release del repositorio público.
+  - Assets: `CamDirectLocal-0.1.1-x86_64.AppImage`, su `.sha256` y
+    `camdirect-local-0.1.1.tar.gz` (fuente para el PKGBUILD).
+  - Audio: reloj de reproducción suavizado (`PlayoutClock`) con warmup de
+    arranque, registro de eventos de audio, reconexión inmediata con causa en
+    el log y descarte de paquetes RTP inválidos sin cortar la conexión.
+- `v0.1.0` (2026-12-14): el tag existe, pero su release se publicó en el
+  repositorio privado anterior, antes de reescribir el historial. Este
+  repositorio no tiene release `v0.1.0`.
 
 ## Versionado
 
@@ -41,8 +36,8 @@ no se publica como paquete rolling.
 Crear tag anotado y subirlo:
 
 ```bash
-git tag -a v0.1.0 -m "CamDirect Local 0.1.0"
-git push origin v0.1.0
+git tag -a vX.Y.Z -m "CamDirect Local X.Y.Z"
+git push origin vX.Y.Z
 ```
 
 Con el árbol limpio y `HEAD` en el tag, ejecutar:
@@ -64,7 +59,7 @@ Después commitear el checksum del PKGBUILD:
 
 ```bash
 git add packaging/arch/PKGBUILD
-git commit -m "build(arch): pin 0.1.0 release checksums"
+git commit -m "build(arch): pin X.Y.Z release checksums"
 git push origin main
 ```
 

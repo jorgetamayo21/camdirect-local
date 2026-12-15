@@ -12,7 +12,7 @@ El script:
 - Compila `camdirect-local` contra el FFmpeg LGPL de `../ffmpeg/out`.
 - Arma `AppDir` con binario, libs, icono y desktop.
 - Descarga `appimagetool` si falta.
-- Genera `dist/CamDirectLocal-0.1.0-x86_64.AppImage`.
+- Genera `dist/CamDirectLocal-<versión>-x86_64.AppImage`.
 
 Resultado verificado:
 

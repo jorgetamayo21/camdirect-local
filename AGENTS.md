@@ -275,10 +275,10 @@ manual del portal, no el env.
   `alsa-lib` del sistema, instala `/usr/bin/camdirect-local` + `.desktop` + icono.
 - Releases: política estable SemVer con tags `vX.Y.Z` (sin paquete rolling `-git`).
   Flujo en `docs/RELEASING.md`; automatizado por `scripts/release.sh` (requiere tag
-  en `HEAD`, árbol limpio, `gh` autenticado). El release `v0.1.0` está publicado.
-- El repo GitHub es privado: bajar tarball/AppImage de un release sin auth da 404.
-  Para `makepkg`, descargar el asset con `gh release download` en `packaging/arch/`
-  o hacer público el repo.
+  en `HEAD`, árbol limpio, `gh` autenticado). El release `v0.1.1` está publicado.
+- El repo GitHub es público; los assets de los releases se descargan sin auth.
+  No versionar datos reales del equipo: van en `AGENTS.local.md` (excluido por
+  `.git/info/exclude`).
 - AppImage directa puede requerir `fuse2`; en Arch usar
   `APPIMAGE_EXTRACT_AND_RUN=1` o extraer con `--appimage-extract`.
 - `ureq` está sin TLS (`default-features=false, features=["gzip"]`): la app solo
