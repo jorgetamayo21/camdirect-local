@@ -21,4 +21,4 @@ ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", 
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 toml = "0.8"
-ureq = "2"
+ureq = { version = "2", default-features = false, features = ["gzip"] }
