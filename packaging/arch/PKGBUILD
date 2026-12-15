@@ -1,5 +1,5 @@
 pkgname=camdirect-local
-pkgver=0.1.0.r14.ebb85d9
+pkgver=0.1.0
 pkgrel=1
 pkgdesc="Local desktop viewer and PTZ control for EseeCloud/JUAN cameras"
 arch=('x86_64')
@@ -7,22 +7,17 @@ url="https://github.com/jorgetamayo21/camdirect-local"
 license=('MIT')
 depends=('alsa-lib' 'ffmpeg' 'gcc-libs' 'glibc')
 makedepends=('pkgconf' 'rust')
-source=("$pkgname::git+file://$startdir/../..")
+source=("$pkgname-$pkgver.tar.gz::https://github.com/jorgetamayo21/camdirect-local/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
-pkgver() {
-  cd "$srcdir/$pkgname"
-  printf '0.1.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
-}
-
 build() {
-  cd "$srcdir/$pkgname"
+  cd "$srcdir/$pkgname-$pkgver"
   export CARGO_TARGET_DIR="$srcdir/target"
   cargo build --release --locked -p camdesktop
 }
 
 package() {
-  cd "$srcdir/$pkgname"
+  cd "$srcdir/$pkgname-$pkgver"
   install -Dm755 "$srcdir/target/release/camdirect-local" \
     "$pkgdir/usr/bin/camdirect-local"
   install -Dm644 packaging/linux/camdirect-local.desktop \

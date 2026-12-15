@@ -62,4 +62,6 @@ if [[ ! -x "$APPIMAGETOOL" ]]; then
 fi
 
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "$OUT"
+(cd "$DIST" && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
 echo "AppImage: $OUT"
+echo "SHA256: $OUT.sha256"

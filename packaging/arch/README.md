@@ -1,6 +1,6 @@
 # Arch Linux
 
-Paquete nativo usando FFmpeg y ALSA del sistema.
+Paquete estable usando FFmpeg y ALSA del sistema.
 
 ## Dependencias
 
@@ -17,8 +17,9 @@ cd packaging/arch
 makepkg -si
 ```
 
-`makepkg` clona el repo local en `src/` y usa el último commit de `HEAD`.
-Antes de empaquetar cambios locales, commitearlos.
+El paquete descarga el tarball del release `v0.1.0` desde GitHub y verifica su
+`sha256`. Para una versión nueva, actualizar `pkgver` y el checksum con
+`updpkgsums` después de publicar el release.
 
 ## Verificar sin instalar
 
@@ -47,7 +48,7 @@ sudo pacman -Rns camdirect-local
 
 ## Notas
 
+- Solo release estable; no hay paquete rolling `-git`.
 - El paquete enlaza dinámicamente `ffmpeg` del sistema; no incluye FFmpeg LGPL.
 - Si Arch cambia el SONAME mayor de FFmpeg, actualizar/recompilar el paquete.
-- Para publicar en AUR o compilar desde otra máquina, cambiar `source` por el
-  tarball o URL `git+https://` del repositorio.
+- Proceso completo de release en `docs/RELEASING.md`.

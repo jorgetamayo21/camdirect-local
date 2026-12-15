@@ -49,6 +49,20 @@ El visor HLS con host queda como prototipo opcional:
 
 No es necesario para la app final.
 
+## Instalación Linux
+
+Releases estables: [GitHub Releases](https://github.com/jorgetamayo21/camdirect-local/releases).
+
+Arch Linux:
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+También hay AppImage autocontenida en cada release. Proceso de publicación en
+`docs/RELEASING.md`.
+
 ## Desarrollo
 
 ```bash
