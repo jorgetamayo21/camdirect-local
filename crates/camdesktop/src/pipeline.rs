@@ -365,6 +365,10 @@ fn audio_loop(
     let mut chunks = 0_u64;
     let mut samples_total = 0_u64;
     let mut last_report = Instant::now();
+    let mut last_underrun = 0_u64;
+    let mut last_dropped = 0_u64;
+    let mut last_callbacks = 0_u64;
+    let mut last_catchup_callbacks = 0_u64;
     let _ = status;
 
     while !stop.load(Ordering::Relaxed) {
@@ -455,22 +459,40 @@ fn audio_loop(
                     sink.push(chunk_pts, samples);
                     chunks += 1;
                     samples_total += samples.len() as u64;
-                    if last_report.elapsed() >= Duration::from_secs(2) {
+                    if last_report.elapsed() >= Duration::from_secs(5) {
                         let stats = sink.stats();
                         let sample_rate = sink.format().sample_rate.max(1) as f64;
+                        let underrun_delta = stats.underrun_frames.saturating_sub(last_underrun);
+                        let dropped_delta = stats.dropped_frames.saturating_sub(last_dropped);
+                        let callbacks_delta = stats.callbacks.saturating_sub(last_callbacks);
+                        let catchup_delta = stats
+                            .catchup_callbacks
+                            .saturating_sub(last_catchup_callbacks);
+                        let catchup_pct = if callbacks_delta > 0 {
+                            catchup_delta as f64 * 100.0 / callbacks_delta as f64
+                        } else {
+                            0.0
+                        };
                         eprintln!(
-                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_ms={:.0} dropped_ms={:.0} rate={:.4} catchup={} device_ms={:.0} seeks={}",
+                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_delta_ms={:.0} dropped_delta_ms={:.0} startup_dropped_ms={:.0} dropped_total_ms={:.0} rate={:.4} catchup={} catchup_pct={:.0} device_ms={:.0} seeks={}",
                             stats.queue_ms,
                             stats.target_ms,
                             stats.queue_ema_ms,
                             stats.last_error_us / 1000,
-                            stats.underrun_frames as f64 * 1000.0 / sample_rate,
+                            underrun_delta as f64 * 1000.0 / sample_rate,
+                            dropped_delta as f64 * 1000.0 / sample_rate,
+                            stats.startup_dropped_frames as f64 * 1000.0 / sample_rate,
                             stats.dropped_frames as f64 * 1000.0 / sample_rate,
                             stats.step,
                             stats.catchup,
+                            catchup_pct,
                             stats.device_delay_ms,
                             stats.seeks
                         );
+                        last_underrun = stats.underrun_frames;
+                        last_dropped = stats.dropped_frames;
+                        last_callbacks = stats.callbacks;
+                        last_catchup_callbacks = stats.catchup_callbacks;
                         last_report = Instant::now();
                     }
                 }

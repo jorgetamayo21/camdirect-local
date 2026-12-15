@@ -18,12 +18,13 @@ Evitar que HD quede congelado cuando la conexión se corta o deja de recibir med
   - Se cierra la conexión vieja antes de abrir otra.
 - Timeline viva compartida con el vídeo:
   - `LiveTimeline` en `cam-core` extrapola el PTS del último paquete de vídeo.
-  - Audio apunta a `live_pts - 200 ms` (jitter base 220 ms, offset 20 ms).
+  - Audio apunta a `live_pts - 300 ms` (jitter base 320 ms, offset 20 ms).
   - Vídeo se elige por PTS contra el mismo timeline visible.
 - Audio con catch-up y WSOLA:
   - Cola PCM con PTS; sin target adaptativo ratcheteado ni `trim_to_frames` de segundos.
   - Deriva chica: micro-resampling ±3 %.
   - Atraso > 50 ms: catch-up; velocidad suave hasta 1.25× con WSOLA (preserva tono) en `stretch.rs`.
+  - Catch-up se suspende si el buffer baja de 140 ms para no vaciar la cola.
   - Salida con histéresis cuando skew vuelve a ~15 ms; vuelve a 1.0×.
   - Solo descarta audio vencido por PTS si el atraso supera 650 ms; con fade.
   - Reloj audible real vía `OutputCallbackInfo::playback` de cpal; underruns/silencios cuentan para métricas.
@@ -34,7 +35,7 @@ Evitar que HD quede congelado cuando la conexión se corta o deja de recibir med
 - Logs nuevos:
   - `stream: sin datos, reconectando`
   - `stream: Principal inestable, cambiando a Substream`
-  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_ms=… dropped_ms=… rate=… catchup=… device_ms=… seeks=…`
+  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… device_ms=… seeks=…`
   - `display: fps=… age_ms=… queue=… av_skew_ms=…`
 
 ## Verificado

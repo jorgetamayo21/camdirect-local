@@ -9,10 +9,11 @@ use cpal::{OutputCallbackInfo, SampleFormat, Stream, StreamConfig};
 
 use crate::stretch::{find_best_offset, hop_frames, overlap_block, search_frames};
 
-const AUDIO_JITTER_US: i64 = 220_000;
+const AUDIO_JITTER_US: i64 = 320_000;
 const LIVE_AUDIO_OFFSET_US: i64 = 20_000;
 const AUDIO_LATENCY_US: i64 = AUDIO_JITTER_US - LIVE_AUDIO_OFFSET_US;
 const START_PREFILL_US: i64 = 40_000;
+const CATCHUP_BUFFER_FLOOR_US: i64 = 140_000;
 const CATCHUP_ENTER_US: i64 = 50_000;
 const CATCHUP_EXIT_US: i64 = 15_000;
 const CATCHUP_MAX_RATE: f64 = 1.25;
@@ -36,12 +37,15 @@ pub struct AudioStats {
     pub target_ms: f64,
     pub underrun_frames: u64,
     pub dropped_frames: u64,
+    pub startup_dropped_frames: u64,
     pub step: f64,
     pub device_delay_ms: f64,
     pub seeks: u64,
     pub queue_ema_ms: f64,
     pub last_error_us: i64,
     pub catchup: bool,
+    pub callbacks: u64,
+    pub catchup_callbacks: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -65,7 +69,10 @@ struct AudioState {
     fade_remaining: u32,
     underrun_frames: u64,
     dropped_frames: u64,
+    startup_dropped_frames: u64,
     seeks: u64,
+    callbacks: u64,
+    catchup_callbacks: u64,
     queue_ema_ms: f64,
     last_error_us: i64,
     device_delay_us: i64,
@@ -87,7 +94,10 @@ impl AudioState {
             fade_remaining: 0,
             underrun_frames: 0,
             dropped_frames: 0,
+            startup_dropped_frames: 0,
             seeks: 0,
+            callbacks: 0,
+            catchup_callbacks: 0,
             queue_ema_ms: 0.0,
             last_error_us: 0,
             device_delay_us: 0,
@@ -197,8 +207,13 @@ impl AudioState {
         let drop = us_to_frames(drop_us, sample_rate).min(self.frames.len().saturating_sub(2));
         if drop > 0 {
             self.advance_frames(drop);
-            self.dropped_frames = self.dropped_frames.saturating_add(drop as u64);
-            self.seeks = self.seeks.saturating_add(1);
+            if self.started {
+                self.dropped_frames = self.dropped_frames.saturating_add(drop as u64);
+                self.seeks = self.seeks.saturating_add(1);
+            } else {
+                self.startup_dropped_frames =
+                    self.startup_dropped_frames.saturating_add(drop as u64);
+            }
             self.fade_remaining = FADE_FRAMES;
             self.stretch_out.clear();
             self.wsola_active = false;
@@ -344,6 +359,7 @@ impl AudioState {
             return;
         }
         self.device_delay_us = device_delay.as_micros().min(i64::MAX as u128) as i64;
+        self.callbacks = self.callbacks.saturating_add(1);
         let Some(live) = live else {
             out.fill(0.0);
             return;
@@ -352,19 +368,9 @@ impl AudioState {
         let queue_ms = queue_us as f64 / 1000.0;
         self.queue_ema_ms += (queue_ms - self.queue_ema_ms) * 0.05;
 
-        if !self.started {
-            if self.frames.len() < 2 || queue_us < START_PREFILL_US {
-                out.fill(0.0);
-                return;
-            }
-            self.started = true;
-            self.read_pos = 0.0;
-            self.rate = 1.0;
-            self.catch_up_active = false;
-            self.wsola_active = false;
-            self.wsola_primed = false;
-            self.stretch_out.clear();
-            self.fade_remaining = FADE_FRAMES;
+        if !self.started && (self.frames.len() < 2 || queue_us < START_PREFILL_US) {
+            out.fill(0.0);
+            return;
         }
 
         let desired_pts = live
@@ -378,16 +384,46 @@ impl AudioState {
             return;
         };
         front = self.drop_stale(desired_pts, sample_rate).unwrap_or(front);
+        if !self.started {
+            self.started = true;
+            self.read_pos = 0.0;
+            self.rate = 1.0;
+            self.catch_up_active = false;
+            self.wsola_active = false;
+            self.wsola_primed = false;
+            self.stretch_out.clear();
+            self.fade_remaining = FADE_FRAMES;
+            if let Some(new_front) = self.front_pts_us(sample_rate) {
+                front = new_front;
+            }
+        }
         let mut error = front.saturating_sub(desired_pts);
+        let buffered_us =
+            queue_us.saturating_add(frames_to_us(self.stretch_out.len() as u64, sample_rate));
+        let allow_catchup = buffered_us >= CATCHUP_BUFFER_FLOOR_US;
 
-        if error <= -CATCHUP_ENTER_US {
+        if error <= -CATCHUP_ENTER_US && allow_catchup {
             self.catch_up_active = true;
-        } else if error >= -CATCHUP_EXIT_US {
+        } else if error >= -CATCHUP_EXIT_US || !allow_catchup {
             self.catch_up_active = false;
         }
-        let target_rate = self.next_rate(error);
+        if !allow_catchup {
+            self.wsola_active = false;
+            self.wsola_primed = false;
+            self.stretch_out.clear();
+            self.read_pos = 0.0;
+            self.rate = 1.0;
+        }
+        let target_rate = if allow_catchup {
+            self.next_rate(error)
+        } else {
+            1.0
+        };
         self.rate += (target_rate - self.rate) * RATE_SMOOTHING;
         self.last_error_us = error;
+        if self.catch_up_active || self.wsola_active {
+            self.catchup_callbacks = self.catchup_callbacks.saturating_add(1);
+        }
 
         if self.rate > WSOLA_THRESHOLD && error < 0 && !self.wsola_active {
             self.enter_wsola();
@@ -486,12 +522,15 @@ impl AudioState {
             target_ms: AUDIO_LATENCY_US as f64 / 1000.0,
             underrun_frames: self.underrun_frames,
             dropped_frames: self.dropped_frames,
+            startup_dropped_frames: self.startup_dropped_frames,
             step: self.rate,
             device_delay_ms: self.device_delay_us as f64 / 1000.0,
             seeks: self.seeks,
             queue_ema_ms: self.queue_ema_ms,
             last_error_us: self.last_error_us,
             catchup: self.catch_up_active || self.wsola_active,
+            callbacks: self.callbacks,
+            catchup_callbacks: self.catchup_callbacks,
         }
     }
 }
@@ -855,6 +894,31 @@ mod tests {
         assert!(sink.stats().queue_ms > 0.0);
         sink.reset();
         assert_eq!(sink.stats().queue_ms, 0.0);
+    }
+
+    #[test]
+    fn catchup_pauses_when_buffer_is_below_floor() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        sink.push(-500_000, &tone(100, 1, 0.0));
+        let mut out = vec![0.0; 10];
+        render(&sink, &mut out, start + Duration::from_millis(5));
+        let stats = sink.stats();
+        assert!(!stats.catchup);
+        assert!(stats.step <= 1.0 + 1e-9, "rate {}", stats.step);
+    }
+
+    #[test]
+    fn startup_stale_audio_is_not_counted_as_steady_drop() {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        sink.push(-1_000_000, &tone(200, 1, 0.0));
+        let mut out = vec![0.0; 10];
+        render(&sink, &mut out, start + Duration::from_millis(5));
+        let stats = sink.stats();
+        assert!(stats.startup_dropped_frames > 0);
+        assert_eq!(stats.dropped_frames, 0);
+        assert_eq!(stats.seeks, 0);
     }
 
     #[test]
