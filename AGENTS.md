@@ -300,6 +300,7 @@ manual del portal, no el env.
   - `net: audio_packets=… max_gap_ms=…`
   - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… (empty=… wait=… wsola=…) dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
   - `display: fps=… age_ms=… queue=… av_skew_ms=…`
+  - `stream: desconexión (causa) tras N s…`, `stream: reconectado, N ms sin media`
 - Medición cruda HD/SD: entrega en ráfagas; gaps p95 ~288–330 ms, máx 408–617 ms;
   en pruebas reales con app llegaron a `net max_gap_ms` 1.6 s. No confundir
   latencia/underun con fallo de decode.
@@ -585,3 +586,7 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
 - Implementado `PlayoutClock` (reloj suavizado) en la app. Prueba real SD 90 s: tras ~20 s
   de convergencia, 70 s seguidos sin cortes, `rate≈1.000`, sin catch-up, A/V 9–18 ms.
   Pendiente: transitorio de arranque y huecos reales de red. Detalle en `docs/AUDIO.md`.
+- Prueba de 5 min: 2.69 % de corte, el 75 % por una reconexión silenciosa. Añadido registro
+  de la causa (`stream: desconexión (…)`, `stream: reconectado, N ms sin media`), descarte de
+  RTP inválido sin cortar la conexión y reintento inmediato. Segunda prueba de 5 min: 0.81 %,
+  sin reconexiones; queda la política de huecos de red.

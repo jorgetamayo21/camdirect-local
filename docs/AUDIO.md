@@ -198,6 +198,32 @@ Conclusiones:
   primer paquete); política de huecos reales `empty` > target; revisar si el
   target adaptativo debe partir del jitter medido; prueba larga HD/SD.
 
+### Pruebas de 5 min con `PlayoutClock` y reconexión (2026-12-15)
+
+| Prueba (SD, 5 min) | corte % | ventanas con corte | `wait` ms | descartado ms | `age_ms` p50 | A/V p50/p95 |
+|--------------------|---------|--------------------|-----------|---------------|--------------|-------------|
+| `18abaa1` (antes, otro día) | 4.76 | 57/58 | mayoría | 3700 | 490 | 13/19 |
+| `PlayoutClock` #1 | 2.69 | 7/58 | 512 | 0 | 430 | 12/18 |
+| `PlayoutClock` + reconexión #2 | 0.81 | 7/59 | 299 | 896 | 401 | 11/18 |
+
+- #1: el 75 % del corte (5.9 s) fue una reconexión silenciosa del stream a los 40 s
+  (el target volvió a 300 por `reset_stream`). El resto ≈ `hueco de red - target`
+  (p. ej. 802 ms de hueco con target 550 → 247 ms de corte).
+- Cambios tras #1:
+  - `CameraStream::recv` descarta un RTP inválido bien delimitado (cuenta
+    `skipped_packets`) en vez de tirar la conexión; una marca `$` inválida
+    (desincronización) sigue reconectando.
+  - `pipeline.rs` registra la causa: `stream: desconexión (timeout de lectura |
+    la cámara cerró la conexión | protocolo | …) tras N s…`,
+    `stream: reconectado, N ms sin media`, `stream: no se pudo conectar`.
+  - Reintento inmediato si la conexión anterior entregó media; si no,
+    0.5 s → 1 s → 2 s (antes 2 s fijos).
+  - `net max_gap_ms` se mide también a través de reconexiones.
+- #2: sin reconexiones, así que la ruta nueva solo está cubierta por tests. Los
+  cortes vienen de huecos reales de red (máx. 987 ms). A los 215 s un hueco
+  causó 1425 ms de corte + 896 ms descartados (3 seeks): la política de huecos
+  (corte + descarte por PTS vencido) es lo siguiente a revisar.
+
 ## Bugs y decisiones registradas
 
 - `swr_convert_frame`: se usan las muestras reales de `output.samples()` y no
