@@ -251,6 +251,61 @@ Conclusiones:
   reseteaba al ver una generación nueva, dependiendo del repintado. Quitado:
   solo resetea el hilo de audio, en orden con los datos. Un `reset` por conexión.
 
+### Latencia elástica para huecos de red (2026-12-15)
+
+- Política anterior (fija): cada hueco paga dos veces. Primero silencio
+  (`hueco - cola`) y después catch-up a 1.25× durante ~2 s, o un descarte si el
+  atraso pasa de 650 ms (hueco ≳1.2 s).
+- `GapPolicy` (por defecto en la app):
+  - Cada tramo de silencio por falta de audio (`empty`, `wsola`; no `wait`) se
+    suma como atraso elástico, hasta 800 ms. El audio retoma donde se cortó,
+    sin saltar ni acelerar.
+  - El atraso se devuelve con un empuje fijo del 2.5 % (feedforward sobre el
+    micro-resampling, tope 1.03): unos 32 s para 800 ms. Solo con el buffer
+    sobre el piso; el lazo de error corrige el resto.
+  - `audible_pts_us` incluye el atraso, así que el vídeo lo sigue (A/V sin
+    cambios).
+  - El silencio que excede el tope sigue la política anterior (catch-up o
+    descarte).
+- Log: `elastic_ms=` en `audio:` y `absorbido=N ms` en `audio-event: … silencio`.
+- Simulador: `--elastic-max-ms 0` (latencia fija) y `--elastic-recover R`.
+
+| Traza (5 min, periodo 21 ms) | política | corte % | descartado ms | seeks | catch % | lat p50/p95 ms |
+|------------------------------|----------|---------|---------------|-------|---------|----------------|
+| SD | fija | 0.37 | 0 | 0 | 3 | 503/561 |
+| SD | elástica 2.5 % | 0.35 | 0 | 0 | 0 | 529/662 |
+| HD | fija | 0.71 | 0 | 0 | 6 | 551/557 |
+| HD | elástica 2.5 % | 0.67 | 0 | 0 | 0 | 553/836 |
+| SD + 4 huecos¹ | fija | 1.28 | 1411 | 3 | 7 | 562/574 |
+| SD + 4 huecos¹ | elástica 2.5 % | 1.12 | 0 | 0 | 13 | 572/1223 |
+| HD + 4 huecos¹ | fija | 1.70 | 1304 | 3 | 9 | 551/557 |
+| HD + 4 huecos¹ | elástica 2.5 % | 1.30 | 0 | 0 | 15 | 560/1205 |
+
+¹ `--inject-gap 60:800 --inject-gap 120:1000 --inject-gap 180:1500 --inject-gap 240:1200:600`.
+El catch-up que queda con huecos es el exceso sobre el tope (hueco de 1500 ms).
+Con recuperación al 3 % el empuje toca el tope 1.03 y el lazo de error se
+queda sin margen (más catch-up); 2 % alarga la p95 sin bajar el corte.
+
+- App real, SD, 5 min: red peor que en pruebas anteriores (`net max_gap_ms`
+  p50 312, p95 913, máx 1558).
+  - 1.19 % de corte y 0 ms descartados.
+  - 11 silencios: 640 ms absorbidos por completo; 1003 y 933 ms topados a 800
+    ms (el exceso pasó por catch-up).
+  - A/V p50/p95 9/19 ms; `age_ms` p50 463, p95 1050. `elastic_ms` > 0 en 28 de
+    59 ventanas.
+  - Cada atraso volvió a 0 en ~30 s a rate ~1.028, sin cortes nuevos (salvo un
+    segundo hueco a los 260 s).
+  - No es comparable 1:1 con las pruebas anteriores, porque la red no es la
+    misma; la comparación limpia es la del simulador.
+- Matiz: si el exceso sobre el tope activa el catch-up, WSOLA sigue activo
+  durante toda la recuperación (1.03 con tono preservado) y `catchup_pct` marca
+  ~100 aunque el rate sea ~1.03. Sin el exceso, la recuperación va por
+  micro-resampling (2.5 % de tono, ~0.4 semitonos).
+- Lo que no resuelve: el silencio del hueco en sí (`hueco - cola`). Solo un
+  buffer mayor lo reduce, y la latencia elástica lo da temporalmente tras cada
+  hueco (huecos en racha cortan menos). Coste: más latencia durante ~30 s tras
+  cada hueco grande.
+
 ## Bugs y decisiones registradas
 
 - `swr_convert_frame`: se usan las muestras reales de `output.samples()` y no

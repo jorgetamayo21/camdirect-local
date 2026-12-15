@@ -291,15 +291,17 @@ manual del portal, no el env.
 - Arquitectura: `PlayoutClock` (cam-core) suaviza `pts - llegada` del vídeo
   (máx. en ventana de 10 s, slew 50 ms/s, 3 s de warmup sin límite hacia adelante)
   y publica la `LiveTimeline`; audio objetivo
-  `live_pts - target_ms`; `target_ms` adaptativo 300→550 ms según underruns y
+  `live_pts - target_ms - elastic_ms`; `target_ms` adaptativo 300→550 ms según underruns y
   baja lento tras 120 s estables.
 - Catch-up con WSOLA que preserva tono (`stretch.rs`) hasta 1.25×; micro-resampling
   ±3 %; piso dinámico 65 % del target; cooldown 15 callbacks tras underrun.
+- Latencia elástica (`GapPolicy`): el silencio por falta de audio se suma como
+  atraso (tope 800 ms) y se devuelve al 2.5 %; el vídeo lo sigue.
 - Descarte solo por PTS vencido >650 ms con fade; primeros 5 s se cuentan como
   `startup_dropped_ms`.
 - Logs cada 5 s:
   - `net: audio_packets=… max_gap_ms=…`
-  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… (empty=… wait=… wsola=…) dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
+  - `audio: chunks=… queue_ms=… target_ms=… elastic_ms=… ema_ms=… err_ms=… underrun_delta_ms=… (empty=… wait=… wsola=…) dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
   - `display: fps=… age_ms=… queue=… av_skew_ms=…`
   - `stream: desconexión (causa) tras N s…`, `stream: reconectado, N ms sin media`
   - `audio-event: t=… silencio|descarte|salto_pts|target|reset …`
@@ -600,3 +602,8 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
   Arranque corregido: `PlayoutClock` con 3 s de warmup (la ráfaga inicial de la cámara
   dejaba ~1 s de latencia 20 s). Quitado el `sink.reset()` duplicado de la UI. Prueba de
   5 min: 0.22 % de corte; arranques de 60 s con `age_ms` 122–260 ms desde el inicio.
+- Latencia elástica para huecos (`GapPolicy`): el silencio de un hueco queda como atraso
+  y se devuelve al 2.5 %, sin descartes ni catch-up a 1.25×. Simulador con 4 huecos:
+  descarte 1411 → 0 ms, corte 1.28 → 1.12 %. App real 5 min con red mala (huecos hasta
+  1.6 s): 1.19 % de corte, 0 descartes, A/V 9/19 ms, `age_ms` p95 1050 durante la
+  recuperación.
