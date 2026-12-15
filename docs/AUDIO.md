@@ -224,6 +224,33 @@ Conclusiones:
   causó 1425 ms de corte + 896 ms descartados (3 seeks): la política de huecos
   (corte + descarte por PTS vencido) es lo siguiente a revisar.
 
+### Eventos de audio, arranque y reset duplicado (2026-12-15)
+
+- Registro de eventos (`audio-event: t=… …`), emitido por el hilo de audio:
+  `silencio N ms (motivo) cola_antes err_antes`, `descarte N ms atraso=…`,
+  `salto_pts delta=… cola_vaciada=…`, `target A->B ms`, `reset del stream`.
+  En el simulador: `--events`. Cortes <1 ms no se registran.
+- Simulador: `--inject-gap SEG:MS[:DRENAJE_MS]` y `--timeline DESDE:HASTA`.
+  Un hueco deja ~`hueco - cola real` de silencio (la cola real es ~100 ms menor
+  que el target, porque se mide contra el tránsito mínimo). Luego hay catch-up
+  1.25× durante ~2 s, o un descarte si el atraso supera 650 ms (hueco ≳1.2 s).
+  El evento real de 1425 ms de corte + 896 ms descartados con un hueco de
+  987 ms no se reprodujo con huecos únicos, dobles ni con drenaje lento;
+  sospecha: salto atrás de PTS (`salto_pts`), ahora registrado.
+- 5 min SD con eventos: 0.22 % de corte (3 silencios: 85 ms de arranque,
+  61 ms y 506 ms por huecos de red), 0 descartes, `age_ms` p50 286, A/V 9/18 ms.
+  Arranque malo: la cola empezó en 1.4 s (`age_ms` 1296) y tardó ~20 s en bajar.
+- Causa del arranque: al conectar, la cámara envía una ráfaga atrasada
+  (40–400 ms en las trazas, ~1.1 s en la app). `PlayoutClock` se anclaba ahí y
+  subía a 50 ms/s. Corrección: 3 s de warmup en los que el offset puede subir
+  sin límite; el atraso inicial cae como descarte de arranque. Simulado con
+  ráfaga de 1.1 s: en vivo a los 2 s (antes cola de 530 ms a los 19 s). Régimen
+  estable sin cambios (SD 0.38 %, HD 0.73 %). App real, dos arranques de 60 s:
+  `age_ms` 122–260 ms desde la primera ventana.
+- El "doble pipeline" era un doble `sink.reset()`: la UI (`app.rs`) también
+  reseteaba al ver una generación nueva, dependiendo del repintado. Quitado:
+  solo resetea el hilo de audio, en orden con los datos. Un `reset` por conexión.
+
 ## Bugs y decisiones registradas
 
 - `swr_convert_frame`: se usan las muestras reales de `output.samples()` y no

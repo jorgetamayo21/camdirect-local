@@ -289,7 +289,8 @@ manual del portal, no el env.
 ### Audio y diagnóstico
 
 - Arquitectura: `PlayoutClock` (cam-core) suaviza `pts - llegada` del vídeo
-  (máx. en ventana de 10 s, slew 50 ms/s) y publica la `LiveTimeline`; audio objetivo
+  (máx. en ventana de 10 s, slew 50 ms/s, 3 s de warmup sin límite hacia adelante)
+  y publica la `LiveTimeline`; audio objetivo
   `live_pts - target_ms`; `target_ms` adaptativo 300→550 ms según underruns y
   baja lento tras 120 s estables.
 - Catch-up con WSOLA que preserva tono (`stretch.rs`) hasta 1.25×; micro-resampling
@@ -301,6 +302,7 @@ manual del portal, no el env.
   - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… (empty=… wait=… wsola=…) dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
   - `display: fps=… age_ms=… queue=… av_skew_ms=…`
   - `stream: desconexión (causa) tras N s…`, `stream: reconectado, N ms sin media`
+  - `audio-event: t=… silencio|descarte|salto_pts|target|reset …`
 - Medición cruda HD/SD: entrega en ráfagas; gaps p95 ~288–330 ms, máx 408–617 ms;
   en pruebas reales con app llegaron a `net max_gap_ms` 1.6 s. No confundir
   latencia/underun con fallo de decode.
@@ -590,3 +592,7 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
   de la causa (`stream: desconexión (…)`, `stream: reconectado, N ms sin media`), descarte de
   RTP inválido sin cortar la conexión y reintento inmediato. Segunda prueba de 5 min: 0.81 %,
   sin reconexiones; queda la política de huecos de red.
+- Registro `audio-event:` (silencios con motivo, descartes, saltos de PTS, target, reset).
+  Arranque corregido: `PlayoutClock` con 3 s de warmup (la ráfaga inicial de la cámara
+  dejaba ~1 s de latencia 20 s). Quitado el `sink.reset()` duplicado de la UI. Prueba de
+  5 min: 0.22 % de corte; arranques de 60 s con `age_ms` 122–260 ms desde el inicio.
