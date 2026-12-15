@@ -10,6 +10,7 @@
 //!   pts=cont    : PTS de audio continuo por conteo de muestras
 //!
 //! Opciones: --live raw|smooth|smooth-av  --pts raw|cont  --rate 48000  --period-ms 10
+//!           --elastic-max-ms 800 (0 = latencia fija)  --elastic-recover 0.025
 //!           --device-delay-ms 20  --decode-delay-ms 2  --channels 2
 
 use std::collections::VecDeque;
@@ -17,7 +18,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use cam_core::clock::{LiveTimeline, PlayoutClock};
-use camdesktop::audio::{AudioFormat, AudioSink, AudioStats};
+use camdesktop::audio::{AudioFormat, AudioSink, AudioStats, GapPolicy};
 
 const AAC_RATE: u32 = 8_000;
 const CONT_RESYNC_US: i64 = 250_000;
@@ -68,6 +69,7 @@ struct Options {
     inject_gaps: Vec<(i64, i64, i64)>,
     timeline: Option<(i64, i64)>,
     events: bool,
+    gap_policy: GapPolicy,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -83,6 +85,7 @@ fn parse_options() -> Result<Options, String> {
         inject_gaps: Vec::new(),
         timeline: None,
         events: false,
+        gap_policy: GapPolicy::default(),
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -130,6 +133,11 @@ fn parse_options() -> Result<Options, String> {
                 options.inject_gaps.push(((at * 1e6) as i64, len, drain));
             }
             "--events" => options.events = true,
+            "--elastic-max-ms" => options.gap_policy.elastic_max_us = ms(value()?)?,
+            "--elastic-recover" => {
+                options.gap_policy.recover_ratio =
+                    value()?.parse().map_err(|_| "elastic-recover inválido")?
+            }
             "--timeline" => {
                 let text = value()?;
                 let (from, to) = text
@@ -294,6 +302,7 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
         channels: options.channels,
     };
     let sink = AudioSink::offline(format);
+    sink.set_gap_policy(options.gap_policy);
     let base = Instant::now();
     let at = |us: i64| base + Duration::from_micros(us.max(0) as u64);
     let end_us = trace

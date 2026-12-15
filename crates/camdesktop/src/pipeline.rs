@@ -577,9 +577,10 @@ fn audio_loop(
                             0.0
                         };
                         eprintln!(
-                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} ema_ms={:.0} err_ms={} underrun_delta_ms={:.0} (empty={:.0} wait={:.0} wsola={:.0}) dropped_delta_ms={:.0} startup_dropped_ms={:.0} dropped_total_ms={:.0} rate={:.4} catchup={} catchup_pct={:.0} device_ms={:.0} seeks={}",
+                            "audio: chunks={chunks} samples={samples_total} queue_ms={:.0} target_ms={:.0} elastic_ms={:.0} ema_ms={:.0} err_ms={} underrun_delta_ms={:.0} (empty={:.0} wait={:.0} wsola={:.0}) dropped_delta_ms={:.0} startup_dropped_ms={:.0} dropped_total_ms={:.0} rate={:.4} catchup={} catchup_pct={:.0} device_ms={:.0} seeks={}",
                             stats.queue_ms,
                             stats.target_ms,
+                            stats.elastic_ms,
                             stats.queue_ema_ms,
                             stats.last_error_us / 1000,
                             underrun_delta as f64 * 1000.0 / sample_rate,

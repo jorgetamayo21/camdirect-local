@@ -34,6 +34,39 @@ const WAIT_AHEAD_US: i64 = 80_000;
 const RATE_SMOOTHING: f64 = 0.25;
 const FADE_FRAMES: u32 = 192;
 const MAX_PENDING_EVENTS: usize = 256;
+const ELASTIC_MAX_US: i64 = 800_000;
+const ELASTIC_RECOVER_RATIO: f64 = 0.025;
+
+/// Qué hacer con el silencio de un hueco de red.
+///
+/// Con latencia elástica, cada tramo de silencio por falta de audio se suma
+/// como atraso extra (hasta `elastic_max_us`): el audio retoma donde se cortó,
+/// sin acelerar al 25 % ni descartar. Ese atraso se devuelve despacio,
+/// reproduciendo un `recover_ratio` más rápido (micro-resampling).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GapPolicy {
+    pub elastic_max_us: i64,
+    pub recover_ratio: f64,
+}
+
+impl Default for GapPolicy {
+    fn default() -> Self {
+        Self {
+            elastic_max_us: ELASTIC_MAX_US,
+            recover_ratio: ELASTIC_RECOVER_RATIO,
+        }
+    }
+}
+
+impl GapPolicy {
+    /// Latencia fija: el silencio no se absorbe (política hasta 0.1.1).
+    pub fn fixed() -> Self {
+        Self {
+            elastic_max_us: 0,
+            recover_ratio: 0.0,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct AudioFormat {
@@ -73,6 +106,8 @@ pub enum AudioEventKind {
         mixed: bool,
         queue_before_ms: f64,
         error_before_ms: f64,
+        /// Parte del silencio absorbida como atraso elástico.
+        absorbed_ms: f64,
     },
     /// El PTS del audio entrante saltó (`delta` respecto al esperado) y se
     /// vació la cola.
@@ -110,9 +145,10 @@ impl fmt::Display for AudioEvent {
                 mixed,
                 queue_before_ms,
                 error_before_ms,
+                absorbed_ms,
             } => write!(
                 f,
-                "silencio {duration_ms:.0} ms ({reason}{}) cola_antes={queue_before_ms:.0} ms err_antes={error_before_ms:.0} ms",
+                "silencio {duration_ms:.0} ms ({reason}{}) cola_antes={queue_before_ms:.0} ms err_antes={error_before_ms:.0} ms absorbido={absorbed_ms:.0} ms",
                 if mixed { "+otros" } else { "" }
             ),
             AudioEventKind::PtsJump {
@@ -152,6 +188,7 @@ struct SilenceTrack {
     mixed: bool,
     queue_before_us: i64,
     error_before_us: i64,
+    absorbed_us: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -172,6 +209,8 @@ pub struct AudioStats {
     pub catchup: bool,
     pub callbacks: u64,
     pub catchup_callbacks: u64,
+    /// Atraso elástico pendiente de recuperar.
+    pub elastic_ms: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -217,6 +256,8 @@ struct AudioState {
     silence: Option<SilenceTrack>,
     events: VecDeque<AudioEvent>,
     events_lost: u64,
+    policy: GapPolicy,
+    elastic_us: i64,
 }
 
 impl AudioState {
@@ -257,6 +298,8 @@ impl AudioState {
             silence: None,
             events: VecDeque::new(),
             events_lost: 0,
+            policy: GapPolicy::default(),
+            elastic_us: 0,
         }
     }
 
@@ -283,6 +326,7 @@ impl AudioState {
         self.catchup_cooldown = 0;
         self.queue_ema_ms = 0.0;
         self.last_error_us = 0;
+        self.elastic_us = 0;
     }
 
     fn target_latency_us(&self) -> i64 {
@@ -320,6 +364,7 @@ impl AudioState {
             mixed: track.mixed,
             queue_before_ms: track.queue_before_us as f64 / 1000.0,
             error_before_ms: track.error_before_us as f64 / 1000.0,
+            absorbed_ms: track.absorbed_us as f64 / 1000.0,
         });
         self.last_wall = saved;
     }
@@ -617,6 +662,28 @@ impl AudioState {
         }
     }
 
+    /// Suma al atraso elástico el silencio por falta de audio (cola vacía o
+    /// WSOLA sin margen), hasta el tope de la política. El silencio por
+    /// adelanto (`wait`) no cuenta: ahí sobra audio, no falta.
+    fn absorb_silence(&mut self, silent_us: i64, reason: UnderrunReason) -> i64 {
+        if !self.started || reason == UnderrunReason::WaitAhead {
+            return 0;
+        }
+        let room = self
+            .policy
+            .elastic_max_us
+            .saturating_sub(self.elastic_us)
+            .max(0);
+        let absorbed = silent_us.min(room);
+        self.elastic_us += absorbed;
+        absorbed
+    }
+
+    /// Latencia nominal total: target adaptativo más atraso elástico.
+    fn playout_delay_us(&self) -> i64 {
+        self.target_latency_us().saturating_add(self.elastic_us)
+    }
+
     fn render(
         &mut self,
         out: &mut [f32],
@@ -640,21 +707,26 @@ impl AudioState {
             live,
         );
         let silent = self.underrun_frames.saturating_sub(frames_before);
+        let silent_us = frames_to_us(silent, sample_rate);
+        let absorbed_us = match self.callback_underrun {
+            Some(reason) if silent > 0 => self.absorb_silence(silent_us, reason),
+            _ => 0,
+        };
         match (self.callback_underrun, self.silence.as_mut()) {
             (Some(reason), Some(track)) if silent > 0 => {
-                track.duration_us = track
-                    .duration_us
-                    .saturating_add(frames_to_us(silent, sample_rate));
+                track.duration_us = track.duration_us.saturating_add(silent_us);
+                track.absorbed_us = track.absorbed_us.saturating_add(absorbed_us);
                 track.mixed |= track.reason != reason;
             }
             (Some(reason), None) if silent > 0 => {
                 self.silence = Some(SilenceTrack {
                     started_at: playback_wall,
-                    duration_us: frames_to_us(silent, sample_rate),
+                    duration_us: silent_us,
                     reason,
                     mixed: false,
                     queue_before_us,
                     error_before_us,
+                    absorbed_us,
                 });
             }
             _ => self.close_silence(),
@@ -697,6 +769,7 @@ impl AudioState {
         let desired_pts = live
             .pts_at(playback_wall)
             .saturating_sub(self.jitter_target_us)
+            .saturating_sub(self.elastic_us)
             .saturating_add(LIVE_AUDIO_OFFSET_US);
         let Some(mut front) = self.front_pts_us(sample_rate) else {
             out.fill(0.0);
@@ -745,7 +818,22 @@ impl AudioState {
             self.read_pos = 0.0;
             self.rate = 1.0;
         }
-        let target_rate = if allow_catchup {
+        // Recuperación del atraso elástico: empuje fijo de velocidad
+        // (feedforward) que el lazo de error solo corrige. El atraso baja lo
+        // mismo que se adelanta el audio, así que el error queda cerca de 0
+        // y no entra el catch-up rápido. Solo con buffer sano.
+        let recover = if allow_catchup && !self.catch_up_active && self.elastic_us > 0 {
+            self.policy.recover_ratio.clamp(0.0, MICRO_RESAMPLE_MAX)
+        } else {
+            0.0
+        };
+        if recover > 0.0 {
+            let callback_us = frames_to_us(requested_frames as u64, sample_rate) as f64;
+            self.elastic_us = (self.elastic_us - (callback_us * recover).round() as i64).max(0);
+        }
+        let target_rate = if recover > 0.0 {
+            (self.next_rate(error) + recover).min(WSOLA_THRESHOLD)
+        } else if allow_catchup {
             self.next_rate(error)
         } else {
             1.0
@@ -865,6 +953,7 @@ impl AudioState {
             catchup: self.catch_up_active || self.wsola_active,
             callbacks: self.callbacks,
             catchup_callbacks: self.catchup_callbacks,
+            elastic_ms: self.elastic_us as f64 / 1000.0,
         }
     }
 }
@@ -909,6 +998,14 @@ impl AudioSink {
         *self.live.lock().unwrap_or_else(|err| err.into_inner()) = live;
     }
 
+    /// Cambia la política de huecos (la app usa la de por defecto; el
+    /// simulador compara variantes).
+    pub fn set_gap_policy(&self, policy: GapPolicy) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        state.policy = policy;
+        state.elastic_us = state.elastic_us.min(policy.elastic_max_us.max(0));
+    }
+
     pub fn reset(&self) {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.reset_stream();
@@ -933,7 +1030,7 @@ impl AudioSink {
         if !state.started {
             return None;
         }
-        Some(live?.pts_at(now).saturating_sub(state.target_latency_us()))
+        Some(live?.pts_at(now).saturating_sub(state.playout_delay_us()))
     }
 
     pub fn stats(&self) -> AudioStats {
@@ -1328,6 +1425,64 @@ mod tests {
         assert!((1.0..1.6).contains(&at_s), "at {at_s}");
         assert!((100.0..600.0).contains(&duration_ms), "dur {duration_ms}");
         assert!(sink.take_events().0.is_empty());
+    }
+
+    /// Reproduce 60 s con un hueco de red de 1.2 s a los 10 s (el audio
+    /// atrasado llega de golpe al final). Devuelve stats finales, atraso
+    /// elástico a los 12 s
+    /// y retraso de `audible_pts_us` respecto al vivo en ese momento.
+    fn run_gap(policy: GapPolicy) -> (AudioStats, f64, i64) {
+        let start = Instant::now();
+        let sink = test_sink(1000, 1, start);
+        sink.set_gap_policy(policy);
+        let mut out = vec![0.0; 10];
+        let mut next_push = 0_u64;
+        let mut at_12s = (0.0, 0);
+        for tick in 0..6000_u64 {
+            let now_ms = tick * 10;
+            while next_push <= now_ms && !(10_000..11_200).contains(&now_ms) {
+                // 300 ms de margen sobre el target, como la cola real.
+                let pts = (next_push as i64) * 1000 - AUDIO_LATENCY_US + 300_000;
+                sink.push(pts, &tone(128, 1, next_push as f32));
+                next_push += 128;
+            }
+            let now = start + Duration::from_millis(now_ms + 5);
+            render(&sink, &mut out, now);
+            if now_ms == 12_000 {
+                let lag = (now_ms as i64 + 5) * 1000 - sink.audible_pts_us(now).unwrap();
+                at_12s = (sink.stats().elastic_ms, lag);
+            }
+        }
+        (sink.stats(), at_12s.0, at_12s.1)
+    }
+
+    #[test]
+    fn elastic_latency_absorbs_gap_without_dropping_audio() {
+        let (fixed, fixed_elastic, fixed_lag) = run_gap(GapPolicy::fixed());
+        assert!(fixed.dropped_frames > 0, "fija debería descartar");
+        assert_eq!(fixed_elastic, 0.0);
+
+        let policy = GapPolicy {
+            elastic_max_us: 1_500_000,
+            ..GapPolicy::default()
+        };
+        let (elastic, elastic_mid, elastic_lag) = run_gap(policy);
+        assert_eq!(elastic.dropped_frames, 0);
+        assert_eq!(elastic.seeks, 0);
+        // El silencio del hueco quedó como atraso, y el vídeo lo sigue.
+        assert!(elastic_mid > 500.0, "elastic {elastic_mid}");
+        assert!(
+            elastic_lag > fixed_lag + 500_000,
+            "{elastic_lag} vs {fixed_lag}"
+        );
+        // Y se recupera solo, sin catch-up rápido.
+        assert_eq!(elastic.elastic_ms, 0.0);
+        assert!(
+            elastic.catchup_callbacks < fixed.catchup_callbacks,
+            "{} vs {}",
+            elastic.catchup_callbacks,
+            fixed.catchup_callbacks
+        );
     }
 
     #[test]
