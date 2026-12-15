@@ -1,6 +1,6 @@
 # Fase 4 — Estabilidad HD
 
-Fecha: 2026-12-13
+Fecha: 2026-12-13 (actualizado 2026-12-14)
 
 ## Objetivo
 
@@ -41,9 +41,14 @@ Evitar que HD quede congelado cuando la conexión se corta o deja de recibir med
 
 ## Verificado
 
-- `./scripts/check.sh`: fmt, clippy `-D warnings`, tests de audio (precarga, tiempo real, catch-up tras stall, exceso de fuente con WSOLA, stall largo, reset, estéreo) y WSOLA (alineación/overlap).
-- Prueba en vivo HD: `|av_skew_ms|` ~5–20 ms, `age_ms` ~100–200 ms, cola ~150–350 ms, catch-up activo tras ráfagas y vuelta a 1.0×.
-- Sin resync de 500 ms; `seeks=0` salvo descarte de audio vencido >650 ms.
+- `./scripts/check.sh`: fmt, clippy `-D warnings`, tests de audio (precarga, tiempo real, catch-up, exceso de fuente con WSOLA, stall, reset, estéreo, adaptación de target) y WSOLA.
+- Sincronía A/V estable en pruebas: `|av_skew_ms|` mediana ~11–13 ms, p95 ~18–19 ms.
+- `v0.1.0` (target fijo 200 ms): 5 min dio underrun ~5.2 %, drops ~1.2 s de arranque, seeks 2, `age_ms` ~50–340 ms.
+- `0.1.1-dev` pre-adaptativo (target fijo 300 ms): 5 min dio underrun 15.57 s (5.26 %), dropped 4.75 s, seeks 8, `age_ms` mediana 257 ms.
+- `0.1.1-dev` adaptativo (target 300→550 ms): 5 min dio underrun 14.06 s (4.76 %), dropped 3.70 s, startup_dropped 0.60 s, seeks 5, `age_ms` mediana 490 ms, p95 567 ms.
+- Diagnóstico de red en vivo: `net max_gap_ms` mediana 365 ms, p95 972 ms, máx 1638 ms; los peores underruns coinciden con gaps de 1.4–1.6 s.
+- Conclusión: gestión de cola/WSOLA funciona y mantiene sincronía, pero la entrega en ráfagas de cámara/WiFi domina la continuidad. El buffer adaptativo a 550 ms no alcanza para gaps >1 s y sube demasiado la latencia.
+- Detalle completo de experimentos, mediciones y decisiones en `docs/AUDIO.md`.
 - Cambios de generación/reconexión limpian cola, timeline, decoder y reloj de audio.
 
 ## Evidencia previa
@@ -52,8 +57,11 @@ En la prueba anterior, a las 21:30:30 el contador de la conexión cayó de 11 MB
 
 ## Pendiente
 
-- Prueba de 30 minutos HD/SD con interrupciones controladas.
+- Medir red con mismo equipo por Ethernet / cámara cerca del AP; comparar `net max_gap_ms`.
+- Instrumentar motivo de underrun (`queue_empty`, `wait_ahead`, lookahead WSOLA, piso catch-up).
+- Decidir tope de target/latencia (evaluar cap ~400 ms) tras prueba de red.
+- Prueba de 30 minutos HD/SD con interrupciones controladas y reconexión.
+- Validación auditiva de WSOLA (voz/música, pitch/artefactos).
 - Reducir latencia PTZ y mostrar feedback de comandos.
-- Medir en red con menos jitter (Ethernet/canal WiFi) y, si baja, reducir el jitter buffer adaptativo.
-- Mejorar la red: host por Ethernet, ubicación/canal de cámara.
 - Persistir o no el fallback según preferencia del usuario.
+- `0.1.1` no está publicado: los commits `704ef8a` y `18abaa1` están en `main` pendientes de evaluación/release.

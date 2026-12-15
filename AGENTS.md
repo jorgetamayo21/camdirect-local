@@ -265,9 +265,43 @@ manual del portal, no el env.
 - Resultados en `docs/SPIKE.md`, `docs/PHASE1.md`, `docs/PHASE2.md`, `docs/PHASE3.md` y
   `docs/PHASE4.md`;
   tests con `./scripts/check.sh`.
-- Empaquetado: `packaging/ffmpeg/build-lgpl.sh` + `packaging/linux/build-appimage.sh`.
-  AppImage en `packaging/linux/dist/`.
+- Empaquetado Linux: `packaging/ffmpeg/build-lgpl.sh` + `packaging/linux/build-appimage.sh`.
+  AppImage + `.sha256` en `packaging/linux/dist/`.
+- Empaquetado Arch: `packaging/arch/PKGBUILD` estable (`makepkg -si`). Usa `ffmpeg` y
+  `alsa-lib` del sistema, instala `/usr/bin/camdirect-local` + `.desktop` + icono.
+- Releases: política estable SemVer con tags `vX.Y.Z` (sin paquete rolling `-git`).
+  Flujo en `docs/RELEASING.md`; automatizado por `scripts/release.sh` (requiere tag
+  en `HEAD`, árbol limpio, `gh` autenticado). El release `v0.1.0` está publicado.
+- El repo GitHub es privado: bajar tarball/AppImage de un release sin auth da 404.
+  Para `makepkg`, descargar el asset con `gh release download` en `packaging/arch/`
+  o hacer público el repo.
+- AppImage directa puede requerir `fuse2`; en Arch usar
+  `APPIMAGE_EXTRACT_AND_RUN=1` o extraer con `--appimage-extract`.
+- `ureq` está sin TLS (`default-features=false, features=["gzip"]`): la app solo
+  usa HTTP local. No reactivar TLS sin motivo (evita `rustls/ring`).
 - La app final vive en `crates/camdesktop`; el protocolo en `crates/cam-core`.
+- Memoria de audio/ensayos: `docs/AUDIO.md`; estado de fase: `docs/PHASE4.md`.
+
+### Audio y diagnóstico
+
+- Arquitectura: `LiveTimeline` basada en PTS del último vídeo; audio objetivo
+  `live_pts - target_ms`; `target_ms` adaptativo 300→550 ms según underruns y
+  baja lento tras 120 s estables.
+- Catch-up con WSOLA que preserva tono (`stretch.rs`) hasta 1.25×; micro-resampling
+  ±3 %; piso dinámico 65 % del target; cooldown 15 callbacks tras underrun.
+- Descarte solo por PTS vencido >650 ms con fade; primeros 5 s se cuentan como
+  `startup_dropped_ms`.
+- Logs cada 5 s:
+  - `net: audio_packets=… max_gap_ms=…`
+  - `audio: chunks=… queue_ms=… target_ms=… ema_ms=… err_ms=… underrun_delta_ms=… dropped_delta_ms=… startup_dropped_ms=… dropped_total_ms=… rate=… catchup=… catchup_pct=… seeks=…`
+  - `display: fps=… age_ms=… queue=… av_skew_ms=…`
+- Medición cruda HD/SD: entrega en ráfagas; gaps p95 ~288–330 ms, máx 408–617 ms;
+  en pruebas reales con app llegaron a `net max_gap_ms` 1.6 s. No confundir
+  latencia/underun con fallo de decode.
+- Para pruebas de audio: correr AppImage o binario con stdout a archivo y analizar
+  deltas de `underrun_delta_ms`, `dropped_delta_ms`, `net max_gap_ms` y `age_ms`.
+- Pendiente: instrumentar motivo de underrun y medir Ethernet/cerca AP; ver
+  `docs/AUDIO.md`.
 
 ### Reproductor directo, sin host
 
@@ -425,8 +459,9 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
 - No enviar el ID del dispositivo, la MAC ni las credenciales a servicios externos.
 - Los scripts de prototipo van en `prototypes/python/`; la app final en `crates/`. Que sean pequeños
   y legibles, preferiblemente Bash o Python con la biblioteca estándar.
-- Estructura del repo: `crates/` (Rust), `docs/` (plan/protocolo), `packaging/` (FFmpeg/AppImage),
-  `prototypes/` (referencia Python/JS), `assets/`, `scripts/`.
+- Estructura del repo: `crates/` (Rust), `docs/` (plan/protocolo/audio/releases),
+  `packaging/` (FFmpeg, AppImage, Arch), `prototypes/` (referencia Python/JS),
+  `assets/`, `scripts/`.
 - Commits (si se versiona): Conventional Commits en inglés, sin trailers de atribución a IA.
 
 ## Datos sensibles y limpieza
@@ -509,3 +544,27 @@ Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpe
 - Añadido reproductor directo sin host: `prototypes/python/tools/direct_player.py` + `watch.sh`. Conecta a
   `/livestream/12`, muxea H.264+AAC a MPEG-TS y lo pasa por stdin a `ffplay`. Verificado 8 s con
   `--test` y 12 s con `ffplay`. Sin puertos, sin web, sin archivos.
+
+### 2026-12-14
+
+- Audio:
+  - Se reemplazó el resync de 500 ms por PTS + `LiveTimeline` + WSOLA que preserva
+    tono (`ebb85d9`, `2a0ed70`). Sincronía A/V estable (~11–13 ms mediana).
+  - Buffer adaptativo 300→550 ms, piso 65 % y cooldown (`704ef8a`, `18abaa1`).
+  - Pruebas de 5 min: `v0.1.0` underrun ~5.2 %; `0.1.1-dev` fijo 300 ms 5.26 %,
+    adaptativo 4.76 %, pero target llegó a 550 ms y `age_ms` ~490 ms.
+  - Evidencia de red: gaps de entrega audio hasta 1.6 s (`net max_gap_ms`), con
+    underruns alineados a los peores gaps. Detalle en `docs/AUDIO.md`.
+- Empaquetado/release:
+  - Arch usa `ffmpeg`/`alsa-lib` del sistema; `ureq` sin TLS para HTTP local.
+  - `v0.1.0` publicado (tag anotado, release GitHub con AppImage, `.sha256` y
+    tarball `camdirect-local-0.1.0.tar.gz`; checksum de PKGBUILD fijado en
+    `783fdac`).
+  - Política stable-only SemVer; sin paquete `-git` oficial. Flujo en
+    `docs/RELEASING.md` y `scripts/release.sh`.
+  - Incidencia: repo GitHub privado; URL de release sin auth devuelve 404. Para
+    empaquetar localmente usar `gh release download` del tarball o hacer público
+    el repo/asset.
+  - AppImage directa puede requerir `fuse2`; workaround `APPIMAGE_EXTRACT_AND_RUN=1`.
+  - Paquete Arch instalado con `pacman -U`/`makepkg`; desinstalar con
+    `sudo pacman -Rns camdirect-local`.

@@ -23,3 +23,18 @@ La ruta con Home Assistant se descartó porque exige un host. La app será direc
 - FFmpeg embebido para decode.
 - cpal para audio.
 - Sin navegador, sin servidor, sin `ffplay`.
+
+## Audio y entrega del stream
+
+- La cámara entrega audio AAC en ráfagas y con jitter variable (gaps p95
+  ~288–330 ms y máx 408–617 ms en captura cruda HD/SD; en pruebas con app se
+  observaron `net max_gap_ms` de hasta 1.6 s).
+- El timestamp RTP de audio/vídeo está en microsegundos, pero no conviene mapear
+  PTS a reloj de pared: en arranque la cámara manda ráfagas con PTS adelantados.
+  Se usa `LiveTimeline` del último paquete de vídeo.
+- Alternativas evaluadas:
+  - resync destructivo de 500 ms: descartado por cortes cíclicos;
+  - buffer FIFO grande/trim por longitud: descartado porque descarta audio válido;
+  - WSOLA con micro-resampling y buffer adaptativo: elegido; preserva tono y
+    mantiene sincronía, aunque la continuidad depende del jitter de red.
+- Detalle de experimentos, métricas y bugs en `docs/AUDIO.md`.

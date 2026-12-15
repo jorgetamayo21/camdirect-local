@@ -5,10 +5,10 @@ La app conecta directo a la cámara: sin nube, sin host y sin servidor.
 
 ## Estado
 
-Fase 3 completada: AppImage autocontenida con FFmpeg LGPL.
-Estabilidad HD en curso: watchdog, fallback a Substream, audio con catch-up WSOLA y vídeo sincronizado por PTS vivo.
-La app es Rust + egui + FFmpeg, con PTZ por mouse y flechas del teclado. Los prototipos
-Python/JS quedan como referencia.
+Release estable `v0.1.0` publicada: Linux AppImage con FFmpeg LGPL y paquete Arch.
+Estabilidad HD/audio en curso: catch-up WSOLA, buffer adaptativo y diagnóstico de
+entrega de red. La app es Rust + egui + FFmpeg, con PTZ por mouse y flechas del
+teclado. Los prototipos Python/JS quedan como referencia.
 
 Objetivo v1 (Linux):
 
@@ -23,8 +23,8 @@ Objetivo v1 (Linux):
 ```text
 crates/cam-core/       protocolo, red, demux, PTS, PTZ
 crates/camdesktop/     app de escritorio
-docs/                  plan, protocolo, investigación, seguridad
-packaging/             FFmpeg LGPL, AppImage
+docs/                  plan, protocolo, audio, releases, seguridad
+packaging/             FFmpeg LGPL, AppImage, Arch
 prototypes/python/     scripts Python/JS de referencia
 assets/                iconos e imágenes
 scripts/               helpers de desarrollo
@@ -70,13 +70,14 @@ cargo check
 ./scripts/check.sh
 ```
 
-La app todavía no implementa la cámara. El plan está en `docs/PLAN.md`.
+Estado de audio y ensayos: `docs/AUDIO.md`. Plan y roadmap: `docs/PLAN.md`.
+Releases: `docs/RELEASING.md`.
 
 ## Seguridad
 
 - No versionar credenciales, capturas, HAR, PCAP ni vídeo.
 - La contraseña de la cámara vive fuera del repo, en `~/.config/wifi_cam.env` (600).
-- Config futura de la app: `~/.config/camdirect-local/config.toml` (600).
+- Config de la app: `~/.config/camdirect-local/config.toml` (600).
 
 Ver `SECURITY.md`.
 

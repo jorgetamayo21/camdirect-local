@@ -210,22 +210,32 @@ Resultados en `docs/PHASE2.md`.
 
 Resultados en `docs/PHASE3.md`.
 
-### Fase 4 — Validación (en curso)
+### Fase 4 — Validación (en curso, release v0.1.0)
 
 - Watchdog de media y fallback HD→SD.
 - Cierre limpio de pipeline.
-- Audio con timeline viva de vídeo, catch-up WSOLA que preserva tono, micro-resampling y vídeo alineado por PTS con fallback en vivo.
-- Pendiente: 30 minutos continuos, apagar/encender cámara, PTZ/presets.
+- Audio con `LiveTimeline`, catch-up WSOLA que preserva tono, micro-resampling,
+  buffer adaptativo 300→550 ms y vídeo por PTS con fallback en vivo.
+- Empaquetado Arch estable y release `v0.1.0` publicado; política estable SemVer
+  en `docs/RELEASING.md`.
+- Pendiente: diagnóstico de red/underrun (ver `docs/AUDIO.md`), 30 minutos
+  continuos, apagar/encender cámara, PTZ/presets. `0.1.1` sin publicar.
 
-### Fase 5 — Windows
+### Fase 5 — Windows (futura)
 
-- Mismo núcleo.
-- DLLs FFmpeg junto al `.exe`.
-- Build y prueba en Windows 11.
+- Mismo núcleo `cam-core`; shell escritorio y empaquetado MSVC/FFmpeg DLL.
+- Instalador o ZIP firmado; build y prueba en Windows 11.
+- Mismo tag estable `vX.Y.Z` que Linux.
+
+### Fase 6 — Android (futura)
+
+- Reutilizar `cam-core`; shell Android/JNI y audio AAudio, permisos, foreground
+  service y UI táctil.
+- APK/AAB firmado bajo el mismo tag `vX.Y.Z` cuando esté disponible.
 
 ## Fuera de alcance v1
 
-- Android y Android TV.
+- Android y Android TV (plan futuro, no v1).
 - Samsung Tizen.
 - Grabaciones.
 - Nube.

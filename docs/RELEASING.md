@@ -3,6 +3,24 @@
 Política: versionado SemVer con tags estables `vX.Y.Z`. `main` es desarrollo y
 no se publica como paquete rolling.
 
+
+## Estado publicado
+
+- `v0.1.0` (2026-12-14): primer release estable.
+  - Tag anotado en `e05d469`; commit de checksum en `main`: `783fdac`.
+  - Assets: `CamDirectLocal-0.1.0-x86_64.AppImage`,
+    `CamDirectLocal-0.1.0-x86_64.AppImage.sha256`,
+    `camdirect-local-0.1.0.tar.gz`.
+  - SHA256 AppImage: `1d88ae926f74a55f6b2b5f6a7215169ebce116c2db195a1e79826634e39805e0`.
+  - SHA256 tarball PKGBUILD: `007cae46c348b910e20a5d8b38a3920a6bee77766e50c86809fd5130fbf7a3db`.
+- Después de `v0.1.0` se agregaron en `main` fixes de audio sin release:
+  `704ef8a` y `18abaa1`. No forman parte de `v0.1.0`.
+- El repo GitHub es privado: las URLs de assets sin autenticación devuelven 404.
+  Para `makepkg`, descargar primero el tarball con
+  `gh release download v0.1.0 --pattern camdirect-local-0.1.0.tar.gz -O camdirect-local-0.1.0.tar.gz`
+  dentro de `packaging/arch/` (makepkg usa el archivo local y valida SHA256), o
+  hacer público el repositorio.
+
 ## Versionado
 
 - `v0.1.x`: fixes compatibles.
