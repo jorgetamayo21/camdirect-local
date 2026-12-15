@@ -30,9 +30,22 @@ assets/                iconos e imágenes
 scripts/               helpers de desarrollo
 ```
 
+## Configuración
+
+`~/.config/wifi_cam.env` (modo 600, fuera del repo):
+
+```bash
+CAM_USER=admin
+CAM_PASS=<device_password>
+CAM_IP=<IP local de tu cámara>
+```
+
+Sin `CAM_IP` se usa `192.0.2.10`, una IP de documentación que no responde.
+Cómo obtener la `device_password`: runbook en `AGENTS.md`.
+
 ## Prototipos
 
-Requieren `~/.config/wifi_cam.env` con `CAM_USER` y `CAM_PASS`.
+Requieren `~/.config/wifi_cam.env` (ver arriba).
 
 ```bash
 ./prototypes/python/watch.sh
@@ -48,6 +61,11 @@ El visor HLS con host queda como prototipo opcional:
 ```
 
 No es necesario para la app final.
+
+`prototypes/python/capture-playback.sh` guarda grabaciones de la microSD
+reproducidas en el portal web del fabricante. Inicias sesión tú, a mano, y solo
+captura lo que tu navegador ya recibe. Úsalo solo con tu propia cuenta y tus
+propias grabaciones, y revisa los términos de servicio del portal.
 
 ## Instalación Linux
 

@@ -210,7 +210,7 @@ comprobar los puertos.
    ```bash
    umask 077
    read -rsp "device_password: " CAM_PASS; echo
-   printf 'CAM_USER=admin\nCAM_PASS=%s\n' "$CAM_PASS" > ~/.config/wifi_cam.env
+   printf 'CAM_USER=admin\nCAM_PASS=%s\nCAM_IP=<CAM_IP>\n' "$CAM_PASS" > ~/.config/wifi_cam.env
    unset CAM_PASS
    chmod 600 ~/.config/wifi_cam.env
    ```
@@ -386,6 +386,10 @@ el RTSP que expone go2rtc.
   vídeo hay que escuchar los WS con un navegador controlado.
 
 ### Captura de grabaciones SD (verificada)
+
+Uso previsto: acceder a **tus propias** grabaciones con **tu** cuenta, iniciando sesión a mano.
+La herramienta solo escucha lo que el navegador ya recibe del portal. Revisar los términos de
+servicio del portal antes de usarla.
 
 Requisitos: `node`, `playwright-core`, Chromium de Playwright, `python3`, `ffmpeg`.
 
