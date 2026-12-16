@@ -8,7 +8,7 @@ license=('MIT')
 depends=('alsa-lib' 'ffmpeg' 'gcc-libs' 'glibc')
 makedepends=('pkgconf' 'rust')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/jorgetamayo21/camdirect-local/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('16208f93e6ca1ee4e12fd93f2e2cec6b19f81dfa44bb5f61218d6bbc7a538905')
+sha256sums=('0c98a4423bf2b08270693d21c102e9900a8387b54ce67a071ac0d5095cce9d01')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
