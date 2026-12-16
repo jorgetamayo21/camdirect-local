@@ -20,14 +20,25 @@ fi
 
 export PKG_CONFIG_PATH="$FFMPEG_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-cargo build --release -p camdesktop
+
+# El binario distribuido no debe llevar rutas locales (usuario, repo, registro
+# de cargo) en mensajes de pánico ni metadatos. Si varias reglas coinciden,
+# rustc aplica la última: $HOME va primero como red de seguridad.
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+REMAP="--remap-path-prefix=$HOME=/home/builder"
+REMAP+=" --remap-path-prefix=$CARGO_HOME_DIR=/cargo"
+REMAP+=" --remap-path-prefix=$ROOT=/build/camdirect-local"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP"
+# Directorio propio: otros RUSTFLAGS invalidarían la caché de target/release.
+export CARGO_TARGET_DIR="${APPIMAGE_TARGET_DIR:-$ROOT/target/appimage}"
+cargo build --release --locked -p camdesktop
 
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 mkdir -p "$APPDIR/usr/share/doc/camdirect-local"
 
-install -m755 "$ROOT/target/release/camdirect-local" "$APPDIR/usr/bin/camdirect-local"
+install -m755 "$CARGO_TARGET_DIR/release/camdirect-local" "$APPDIR/usr/bin/camdirect-local"
 install -m755 "$HERE/AppRun" "$APPDIR/AppRun"
 install -m644 "$HERE/camdirect-local.desktop" "$APPDIR/camdirect-local.desktop"
 install -m644 "$HERE/camdirect-local.desktop" "$APPDIR/usr/share/applications/camdirect-local.desktop"
@@ -49,6 +60,10 @@ if [[ -f "$ROOT/packaging/ffmpeg/work/ffmpeg-$FFMPEG_VERSION/COPYING.LGPLv2.1" ]
 fi
 
 strip --strip-unneeded "$APPDIR/usr/bin/camdirect-local"
+if grep -aq -e "$HOME" -e "$ROOT" "$APPDIR/usr/bin/camdirect-local" "$APPDIR"/usr/lib/libav*.so.*; then
+  echo "El AppDir contiene rutas locales ($HOME); revisar --remap-path-prefix" >&2
+  exit 1
+fi
 for lib in "$APPDIR"/usr/lib/libav*.so.*; do
   strip --strip-unneeded "$lib" 2>/dev/null || true
 done

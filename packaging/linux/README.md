@@ -13,6 +13,15 @@ El script:
 - Arma `AppDir` con binario, libs, icono y desktop.
 - Descarga `appimagetool` si falta.
 - Genera `dist/CamDirectLocal-<versión>-x86_64.AppImage`.
+- No deja rutas locales en lo que se distribuye:
+  - Rust compila con `--remap-path-prefix`: `$HOME` → `/home/builder`,
+    `~/.cargo` → `/cargo` y el repo → `/build/camdirect-local`. Usa
+    `target/appimage` para no invalidar la caché de `target/release`.
+  - FFmpeg se configura con `--prefix=/opt/camdirect-ffmpeg` y se reubica en
+    `../ffmpeg/out` con `DESTDIR`, porque guarda la línea de `configure` dentro
+    de las librerías.
+  - Antes de empaquetar, el script falla si el binario o las libav* contienen
+    `$HOME`.
 
 Resultado verificado:
 
