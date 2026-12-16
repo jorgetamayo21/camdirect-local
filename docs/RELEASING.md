@@ -6,6 +6,10 @@ no se publica como paquete rolling.
 
 ## Estado publicado
 
+- `v0.1.2` (2026-12-16): latencia elástica para huecos de red (`GapPolicy`):
+  el silencio de un hueco queda como atraso (tope 800 ms) y se recupera al
+  2.5 %, sin descartar audio ni acelerar a 1.25×; el vídeo sigue al audio.
+  Mismos assets que `v0.1.1` con la versión nueva.
 - `v0.1.1` (2026-12-15): primer release del repositorio público.
   - Assets: `CamDirectLocal-0.1.1-x86_64.AppImage`, su `.sha256` y
     `camdirect-local-0.1.1.tar.gz` (fuente para el PKGBUILD).

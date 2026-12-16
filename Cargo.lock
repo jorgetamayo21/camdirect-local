@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "cam-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "thiserror 2.0.21",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "camdesktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cam-core",
