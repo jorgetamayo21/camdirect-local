@@ -36,9 +36,9 @@ impl AppConfig {
         let path = config_path()?;
         if path.exists() {
             let text =
-                fs::read_to_string(&path).with_context(|| format!("leer {}", path.display()))?;
+                fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
             let file: FileConfig =
-                toml::from_str(&text).with_context(|| format!("parsear {}", path.display()))?;
+                toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
             return Ok(Some(file.into()));
         }
         Ok(Self::from_legacy_env())
@@ -51,9 +51,7 @@ impl AppConfig {
 
     fn save_to(&self, path: &Path) -> Result<()> {
         self.validate()?;
-        let parent = path
-            .parent()
-            .context("ruta de configuración sin directorio")?;
+        let parent = path.parent().context("config path has no directory")?;
         let parent_existed = parent.exists();
         fs::create_dir_all(parent)?;
         #[cfg(unix)]
@@ -80,33 +78,33 @@ impl AppConfig {
 
     pub fn validate(&self) -> Result<()> {
         if self.camera.host.trim().is_empty() {
-            bail!("falta la IP de la cámara");
+            bail!("camera IP is missing");
         }
         if self.camera.port == 0 {
-            bail!("puerto inválido");
+            bail!("invalid port");
         }
         if self.camera.username.trim().is_empty() {
-            bail!("falta el usuario");
+            bail!("user is missing");
         }
         if self.camera.password.is_empty() {
-            bail!("falta la contraseña");
+            bail!("password is missing");
         }
         if !matches!(self.camera.stream, 11 | 12) {
-            bail!("stream inválido");
+            bail!("invalid stream");
         }
         if !(1..=63).contains(&self.ptz_speed) {
-            bail!("velocidad PTZ fuera de rango");
+            bail!("PTZ speed out of range");
         }
         let mut seen = std::collections::HashSet::new();
         for preset in &self.presets {
             if preset.number == 0 {
-                bail!("usá presets 1–255");
+                bail!("use presets 1–255");
             }
             if !seen.insert(preset.number) {
-                bail!("preset duplicado: {}", preset.number);
+                bail!("duplicate preset: {}", preset.number);
             }
             if preset.label.trim().is_empty() {
-                bail!("preset {} sin etiqueta", preset.number);
+                bail!("preset {} has no label", preset.number);
             }
         }
         Ok(())
@@ -125,7 +123,7 @@ pub fn config_path() -> Result<PathBuf> {
     let base = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|_| std::env::var("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .context("sin XDG_CONFIG_HOME ni HOME")?;
+        .context("neither XDG_CONFIG_HOME nor HOME is set")?;
     Ok(base.join("camdirect-local/config.toml"))
 }
 

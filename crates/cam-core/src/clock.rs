@@ -59,26 +59,26 @@ impl LiveTimeline {
     }
 }
 
-/// Ventana para estimar el tránsito mínimo (offset máximo pts - llegada).
+/// Window used to estimate the minimum transit (maximum pts - arrival offset).
 const PLAYOUT_WINDOW: Duration = Duration::from_secs(10);
-/// Velocidad máxima de cambio del offset estimado, relativa al tiempo de pared
-/// (0.05 = 50 ms por segundo). Evita saltos bruscos del reloj de reproducción.
+/// Maximum rate of change of the estimated offset, relative to wall time
+/// (0.05 = 50 ms per second). Avoids abrupt jumps of the playout clock.
 const PLAYOUT_SLEW_RATIO: f64 = 0.05;
-/// Si el offset observado se aleja más que esto, se asume discontinuidad de
-/// timestamps y se reinicia la estimación.
+/// If the observed offset moves further than this, a timestamp discontinuity
+/// is assumed and the estimate restarts.
 const PLAYOUT_RESET_US: i64 = 2_000_000;
-/// Al conectar, la cámara entrega de golpe media atrasada. Durante este
-/// tiempo el offset puede subir sin límite de slew (adelantar el reloj), para
-/// no arrastrar esa latencia inicial durante decenas de segundos.
+/// On connect, the camera delivers a burst of late media. During this time
+/// the offset may rise without a slew limit (moving the clock forward), so
+/// that initial latency is not dragged along for tens of seconds.
 const PLAYOUT_WARMUP: Duration = Duration::from_secs(3);
 
-/// Reloj de reproducción en vivo, robusto al jitter de red.
+/// Live playout clock, robust to network jitter.
 ///
-/// Mapea PTS de la cámara a tiempo local con `offset = pts - llegada`. El
-/// paquete que llega antes (tránsito mínimo) define la referencia: se usa el
-/// máximo del offset en una ventana deslizante, y el valor publicado se mueve
-/// hacia él con slew limitado. Un paquete que llega tarde no mueve el reloj,
-/// a diferencia de reanclar `LiveTimeline` en cada paquete.
+/// Maps camera PTS to local time with `offset = pts - arrival`. The packet
+/// that arrives earliest (minimum transit) defines the reference: the maximum
+/// offset over a sliding window is used, and the published value moves
+/// towards it with a limited slew. A late packet does not move the clock,
+/// unlike re-anchoring `LiveTimeline` on every packet.
 #[derive(Debug, Clone)]
 pub struct PlayoutClock {
     origin: Instant,
@@ -99,7 +99,7 @@ impl PlayoutClock {
         }
     }
 
-    /// Registra un paquete y devuelve la línea temporal suavizada.
+    /// Records a packet and returns the smoothed timeline.
     pub fn observe(&mut self, arrival: Instant, pts_us: i64) -> LiveTimeline {
         let arrival_us = arrival
             .saturating_duration_since(self.origin)
@@ -112,7 +112,7 @@ impl PlayoutClock {
         {
             self.window.clear();
             self.estimate = None;
-            // `estimate = None` reabre el warmup en la siguiente rama.
+            // `estimate = None` reopens the warmup in the next branch.
         }
         while self
             .window
@@ -144,7 +144,7 @@ impl PlayoutClock {
         LiveTimeline::new(arrival, arrival_us.saturating_add(estimate))
     }
 
-    /// Offset publicado (pts - llegada), en µs desde `origin`.
+    /// Published offset (pts - arrival), in µs since `origin`.
     pub fn offset_us(&self) -> Option<i64> {
         self.estimate
     }
@@ -222,7 +222,7 @@ mod tests {
         let start = Instant::now();
         let mut clock = PlayoutClock::new(start);
         clock.observe(start, 0);
-        // 70 ms de PTS, pero llega 300 ms tarde: no debe retrasar el reloj.
+        // 70 ms of PTS, but it arrives 300 ms late: it must not delay the clock.
         let live = clock.observe(start + ms(370), 70_000);
         assert_eq!(clock.offset_us(), Some(0));
         assert_eq!(live.pts_at(start + ms(370)), 370_000);
@@ -232,7 +232,7 @@ mod tests {
     fn playout_jumps_forward_during_warmup() {
         let start = Instant::now();
         let mut clock = PlayoutClock::new(start);
-        // Ráfaga inicial: el primer paquete llega con 1 s de atraso.
+        // Initial burst: the first packet arrives 1 s late.
         clock.observe(start, -1_000_000);
         clock.observe(start + ms(500), 500_000);
         assert_eq!(clock.offset_us(), Some(0));
@@ -243,9 +243,9 @@ mod tests {
         let start = Instant::now();
         let mut clock = PlayoutClock::new(start);
         clock.observe(start, 0);
-        // Fuera del warmup inicial.
+        // Past the initial warmup.
         clock.observe(start + ms(3_000), 3_000_000);
-        // Llega 100 ms "antes": el offset sube, limitado a 5 % de 100 ms.
+        // Arrives 100 ms "early": the offset rises, limited to 5 % of 100 ms.
         clock.observe(start + ms(3_100), 3_200_000);
         assert_eq!(clock.offset_us(), Some(5_000));
         for step in 2..=40_u64 {
@@ -262,7 +262,7 @@ mod tests {
         let start = Instant::now();
         let mut clock = PlayoutClock::new(start);
         clock.observe(start, 0);
-        // A partir de aquí todo llega 200 ms más tarde (deriva/cambio de ruta).
+        // From here on everything arrives 200 ms later (drift/route change).
         for step in 1..=200_u64 {
             clock.observe(start + ms(100 * step + 200), 100_000 * step as i64);
         }

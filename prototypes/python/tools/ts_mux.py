@@ -42,7 +42,7 @@ class TSMuxer:
         while view:
             written = os.write(self.fd, view)
             if written <= 0:
-                raise BrokenPipeError("pipe cerrado")
+                raise BrokenPipeError("pipe closed")
             view = view[written:]
 
     def _packet(self, pid, payload, pusi):

@@ -1,8 +1,8 @@
-# Protocolo local
+# Local protocol
 
-Documentación saneada. Usar placeholders; no guardar datos del dispositivo.
+Sanitized documentation. Use placeholders; do not store device data.
 
-## Autenticación
+## Authentication
 
 HTTP Basic:
 
@@ -10,7 +10,7 @@ HTTP Basic:
 admin:<device_password>
 ```
 
-La `device_password` puede ser un hash de 32 caracteres. Vivir fuera del repo.
+The `device_password` may be a 32-character hash. It lives outside the repo.
 
 ## Stream
 
@@ -20,7 +20,7 @@ GET http://<CAM_IP>/livestream/12   # SD
 GET http://<CAM_IP>/snapshot        # JPEG
 ```
 
-Respuesta de stream: cabecera de texto tipo SDP, terminada en `\r\n\r\n`:
+Stream response: an SDP-like text header, terminated by `\r\n\r\n`:
 
 ```text
 Session: N
@@ -30,24 +30,24 @@ m=audio 104 AAC/8000/2
 Transport: RTP/AVP/TCP;unicast;hisiinterleaved=0-1;ssrc=...
 ```
 
-Luego, tramas con cabecera de 8 bytes:
+Then, frames with an 8-byte header:
 
-| Offset | Tamaño | Contenido |
+| Offset | Size | Content |
 |---|---|---|
 | 0 | 1 | `0x24` |
-| 1 | 1 | canal |
-| 2 | 2 | reservado |
-| 4 | 4 | longitud RTP big-endian |
-| 8 | N | paquete RTP |
+| 1 | 1 | channel |
+| 2 | 2 | reserved |
+| 4 | 4 | RTP length, big-endian |
+| 8 | N | RTP packet |
 
-Payload types observados:
+Observed payload types:
 
-- PT 96: vídeo H.264, access unit completo.
-- PT 104: audio AAC/ADTS 8 kHz.
-- PT 103: control/metadatos.
+- PT 96: H.264 video, complete access unit.
+- PT 104: AAC/ADTS audio, 8 kHz.
+- PT 103: control/metadata.
 
-El timestamp RTP de esta familia está en **microsegundos (1 MHz)**, no en los
-relojes del SDP. Usar 1 MHz para muxear y sincronizar.
+The RTP timestamp in this family is in **microseconds (1 MHz)**, not in the SDP
+clocks. Use 1 MHz to mux and synchronize.
 
 ## PTZ
 
@@ -56,18 +56,18 @@ GET /cgi-bin/hi3510/ptzctrl.cgi?-step=N&-act=up|down|left|right|stop&-speed=1..6
 GET /cgi-bin/hi3510/preset.cgi?-act=goto|set&-number=0..255[&-status=1|0]
 ```
 
-- `step=1`: pulso con auto-stop.
-- `step=0`: continuo; requiere `stop`.
-- Home: preset 0. La app no lo expone; usa presets 1–8.
-- `-act=auto`: crucero horizontal.
-- Acciones de lente/auxiliares: `zoomin`, `zoomout`, `focusin`, `focusout`,
-  `iris_o`, `iris_c`, `aux1`, `aux2`; dependen del hardware.
+- `step=1`: pulse with auto-stop.
+- `step=0`: continuous; requires `stop`.
+- Home: preset 0. The app does not expose it; it uses presets 1–8.
+- `-act=auto`: horizontal cruise.
+- Lens/auxiliary actions: `zoomin`, `zoomout`, `focusin`, `focusout`,
+  `iris_o`, `iris_c`, `aux1`, `aux2`; they depend on the hardware.
 
-Respuesta esperada: `[Success] ptz ok`.
+Expected response: `[Success] ptz ok`.
 
 ## NetSDK
 
-API JSON local con HTTP Basic:
+Local JSON API with HTTP Basic:
 
 ```text
 GET /NetSDK/System/deviceInfo
@@ -77,4 +77,4 @@ GET /NetSDK/SDCard/status
 GET /custom/OEM
 ```
 
-No volcar campos sensibles (`deviceID`, `eseeID`, MAC, `nonce`, passwords).
+Do not dump sensitive fields (`deviceID`, `eseeID`, MAC, `nonce`, passwords).

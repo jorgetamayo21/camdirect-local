@@ -1,56 +1,56 @@
-# Fase 3 — AppImage con FFmpeg LGPL
+# Phase 3 — AppImage with LGPL FFmpeg
 
-Fecha: 2026-12-13
+Date: 2026-12-13
 
-## Implementado
+## Implemented
 
-- Build mínimo de FFmpeg 9.1:
-  - Decoders H.264 y AAC.
-  - Parser H.264.
-  - swscale y swresample.
-  - Sin GPL, sin encoders, sin red, sin hwaccel.
+- Minimal FFmpeg 9.1 build:
+  - H.264 and AAC decoders.
+  - H.264 parser.
+  - swscale and swresample.
+  - No GPL, no encoders, no network, no hwaccel.
 - `packaging/ffmpeg/build-lgpl.sh`.
 - `packaging/linux/build-appimage.sh`.
-- AppImage con:
-  - Binario `camdirect-local`.
-  - Libs FFmpeg en `usr/lib`.
-  - AppRun con `LD_LIBRARY_PATH`.
-  - Icono y `.desktop`.
-  - Licencias MIT y LGPL.
+- AppImage with:
+  - `camdirect-local` binary.
+  - FFmpeg libs in `usr/lib`.
+  - AppRun with `LD_LIBRARY_PATH`.
+  - Icon and `.desktop`.
+  - MIT and LGPL licenses.
 
-## Tamaños
+## Sizes
 
 ```text
-libavcodec     2,1 MB
+libavcodec     2.1 MB
 libavformat    300 KB
 libavutil      891 KB
-libswscale     1,8 MB
+libswscale     1.8 MB
 libswresample  159 KB
-binario strip   23 MB
+stripped bin    23 MB
 AppImage        12 MB
 ```
 
-## Verificado
+## Verified
 
-- `ldd` carga `libav*` desde `AppDir/usr/lib`, no del sistema.
-- AppImage extraída arranca con `env -i`.
-- AppImage directa con `APPIMAGE_EXTRACT_AND_RUN=1` arranca.
-- Vídeo 640x360 y audio 44,1 kHz funcionando.
-- No requiere `ffplay`, Python ni servidor.
-- Dependencia externa esperada: `libasound` del sistema para audio.
-- SHA256 generado junto a la AppImage.
+- `ldd` loads `libav*` from `AppDir/usr/lib`, not from the system.
+- The extracted AppImage starts with `env -i`.
+- The AppImage run directly with `APPIMAGE_EXTRACT_AND_RUN=1` starts.
+- 640x360 video and 44.1 kHz audio working.
+- Needs no `ffplay`, Python or server.
+- Expected external dependency: the system `libasound` for audio.
+- SHA256 generated next to the AppImage.
 
-## Aviso
+## Warning
 
 ```text
 No accelerated colorspace conversion found from yuv420p to rgba
 ```
 
-Es esperable: FFmpeg se compiló con `--disable-x86asm` para no depender de nasm.
-Funciona igual; si se habilita asm, baja CPU.
+Expected: FFmpeg was built with `--disable-x86asm` to avoid depending on nasm.
+It works anyway; enabling asm lowers CPU usage.
 
-## Pendiente
+## Pending
 
-- Probar la AppImage en otra máquina Linux limpia.
-- Firma del release.
+- Test the AppImage on another clean Linux machine.
+- Release signing.
 - Windows.

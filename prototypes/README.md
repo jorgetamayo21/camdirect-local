@@ -1,10 +1,10 @@
-# Prototipos
+# Prototypes
 
-Scripts de referencia. No son la app final.
+Reference scripts. They are not the final app.
 
-Requieren `~/.config/wifi_cam.env` con `CAM_USER` y `CAM_PASS` (600).
+They require `~/.config/wifi_cam.env` with `CAM_USER` and `CAM_PASS` (600).
 
-Desde la raíz del repo:
+From the repo root:
 
 ```bash
 ./prototypes/python/watch.sh
@@ -18,9 +18,9 @@ Desde la raíz del repo:
 ./prototypes/python/capture-playback.sh
 ```
 
-- `watch.sh`: reproducción directa sin host, vía `ffplay`.
-- `live.sh`: visor HLS con host; experimental, no usado por la app.
-- `capture-playback.sh`: captura de grabaciones del portal.
-- `tools/`: parser, muxer TS, demuxer, captura WS.
+- `watch.sh`: direct playback without a host, through `ffplay`.
+- `live.sh`: HLS viewer with a host; experimental, not used by the app.
+- `capture-playback.sh`: captures recordings from the portal.
+- `tools/`: parser, TS muxer, demuxer, WS capture.
 
-No commitear salidas: MP4, H264, frames, snapshots, HAR, PCAP.
+Do not commit outputs: MP4, H264, frames, snapshots, HAR, PCAP.

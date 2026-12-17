@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Cámara WiFi</title>
+<title>WiFi camera</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -40,12 +40,12 @@
 </head>
 <body>
 <main>
-  <h1>Cámara WiFi — vivo</h1>
+  <h1>WiFi camera — live</h1>
   <div class="player">
     <video id="video" controls playsinline></video>
-    <button id="play" type="button">Reproducir</button>
+    <button id="play" type="button">Play</button>
   </div>
-  <p id="status" aria-live="polite">Iniciando…</p>
+  <p id="status" aria-live="polite">Starting…</p>
 </main>
 <script src="/vendor/hls.min.js"></script>
 <script>
@@ -73,9 +73,9 @@ function attach() {
   }
   if (video.canPlayType('application/vnd.apple.mpegurl')) {
     video.src = src;
-    setStatus('Esperando señal…');
-    video.addEventListener('loadedmetadata', () => setStatus('Listo'), { once: true });
-    video.addEventListener('error', () => { setStatus('Esperando señal…'); scheduleRetry(); }, { once: true });
+    setStatus('Waiting for signal…');
+    video.addEventListener('loadedmetadata', () => setStatus('Ready'), { once: true });
+    video.addEventListener('error', () => { setStatus('Waiting for signal…'); scheduleRetry(); }, { once: true });
     return;
   }
   if (window.Hls && Hls.isSupported()) {
@@ -86,15 +86,15 @@ function attach() {
     });
     hls.loadSource(src);
     hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => setStatus('Listo'));
+    hls.on(Hls.Events.MANIFEST_PARSED, () => setStatus('Ready'));
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (!data.fatal) return;
-      setStatus('Esperando señal…');
+      setStatus('Waiting for signal…');
       scheduleRetry();
     });
     return;
   }
-  setStatus('Este navegador no soporta HLS');
+  setStatus('This browser does not support HLS');
 }
 
 playBtn.addEventListener('click', async () => {
@@ -102,17 +102,17 @@ playBtn.addEventListener('click', async () => {
   try {
     await video.play();
     playBtn.hidden = true;
-    setStatus('En vivo');
+    setStatus('Live');
   } catch (err) {
-    setStatus('No se pudo reproducir: ' + err.message);
+    setStatus('Could not play: ' + err.message);
   }
 });
 
 video.addEventListener('playing', () => {
   playBtn.hidden = true;
-  setStatus('En vivo');
+  setStatus('Live');
 });
-video.addEventListener('waiting', () => setStatus('Cargando…'));
+video.addEventListener('waiting', () => setStatus('Loading…'));
 
 attach();
 </script>

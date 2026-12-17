@@ -20,7 +20,7 @@ impl AdtsHeader {
             return Err(Error::Protocol("ADTS demasiado corto".to_string()));
         }
         if payload[0] != 0xFF || payload[1] & 0xF0 != 0xF0 {
-            return Err(Error::Protocol("ADTS sync inválido".to_string()));
+            return Err(Error::Protocol("invalid ADTS sync".to_string()));
         }
         let protection_absent = payload[1] & 0x01 != 0;
         let profile = (payload[2] >> 6) & 0x03;
@@ -31,10 +31,10 @@ impl AdtsHeader {
             | (usize::from(payload[5]) >> 5);
         let header_len = if protection_absent { 7 } else { 9 };
         if usize::from(sample_rate_index) >= SAMPLE_RATES.len() {
-            return Err(Error::Protocol("ADTS sample rate inválido".to_string()));
+            return Err(Error::Protocol("invalid ADTS sample rate".to_string()));
         }
         if frame_length < header_len || frame_length > payload.len() {
-            return Err(Error::Protocol("ADTS frame length inválido".to_string()));
+            return Err(Error::Protocol("invalid ADTS frame length".to_string()));
         }
         Ok(Self {
             profile,

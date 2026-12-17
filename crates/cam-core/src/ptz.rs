@@ -103,7 +103,7 @@ impl PtzClient {
         let lower = body.to_lowercase();
         if lower.contains("error") || !lower.contains("success") {
             return Err(Error::Protocol(format!(
-                "cámara rechazó PTZ: {}",
+                "camera rejected PTZ: {}",
                 body.trim()
             )));
         }

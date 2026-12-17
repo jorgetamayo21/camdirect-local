@@ -1,16 +1,16 @@
-//! Reproduce una traza real (ver `cam-core --example record_trace`) contra el
-//! `AudioSink` de la app, sin red ni dispositivo de audio, en tiempo simulado.
+//! Replays a real trace (see `cam-core --example record_trace`) against the
+//! app's `AudioSink`, without network or audio device, in simulated time.
 //!
 //! cargo run --release -p camdesktop --example audio_sim -- traces/sd-5min.csv
 //!
-//! Por defecto compara cuatro variantes de entrada al MISMO código de audio:
-//!   live=raw    : LiveTimeline se reancla con cada paquete de vídeo (app actual)
-//!   live=smooth : reloj suavizado (offset = máx. de pts-llegada en ventana, con slew)
-//!   pts=raw     : PTS de audio de la cámara tal cual (app actual)
-//!   pts=cont    : PTS de audio continuo por conteo de muestras
+//! By default it compares four input variants fed to the SAME audio code:
+//!   live=raw    : LiveTimeline re-anchored on every video packet (current app)
+//!   live=smooth : smoothed clock (offset = max of pts-arrival over a window, with slew)
+//!   pts=raw     : camera audio PTS as is (current app)
+//!   pts=cont    : continuous audio PTS from sample counting
 //!
-//! Opciones: --live raw|smooth|smooth-av  --pts raw|cont  --rate 48000  --period-ms 10
-//!           --elastic-max-ms 800 (0 = latencia fija)  --elastic-recover 0.025
+//! Options:  --live raw|smooth|smooth-av  --pts raw|cont  --rate 48000  --period-ms 10
+//!           --elastic-max-ms 800 (0 = fixed latency)  --elastic-recover 0.025
 //!           --device-delay-ms 20  --decode-delay-ms 2  --channels 2
 
 use std::collections::VecDeque;
@@ -26,11 +26,11 @@ const STARTUP_SKIP_US: i64 = 5_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LiveMode {
-    /// `LiveTimeline` reanclada con cada paquete de vídeo (app hasta 0.1.x).
+    /// `LiveTimeline` re-anchored on every video packet (app up to 0.1.x).
     Raw,
-    /// `PlayoutClock` alimentado con paquetes de vídeo.
+    /// `PlayoutClock` fed with video packets.
     Smooth,
-    /// `PlayoutClock` alimentado con vídeo y audio.
+    /// `PlayoutClock` fed with video and audio.
     SmoothAv,
 }
 
@@ -89,11 +89,11 @@ fn parse_options() -> Result<Options, String> {
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
-        let mut value = || iter.next().ok_or(format!("falta valor para {arg}"));
+        let mut value = || iter.next().ok_or(format!("missing value for {arg}"));
         let ms = |text: String| -> Result<i64, String> {
             text.parse::<f64>()
                 .map(|v| (v * 1000.0) as i64)
-                .map_err(|_| format!("número inválido: {text}"))
+                .map_err(|_| format!("invalid number: {text}"))
         };
         match arg.as_str() {
             "--live" => {
@@ -101,18 +101,18 @@ fn parse_options() -> Result<Options, String> {
                     "raw" => LiveMode::Raw,
                     "smooth" => LiveMode::Smooth,
                     "smooth-av" => LiveMode::SmoothAv,
-                    other => return Err(format!("--live inválido: {other}")),
+                    other => return Err(format!("invalid --live: {other}")),
                 })
             }
             "--pts" => {
                 options.pts = Some(match value()?.as_str() {
                     "raw" => PtsMode::Raw,
                     "cont" => PtsMode::Continuous,
-                    other => return Err(format!("--pts inválido: {other}")),
+                    other => return Err(format!("invalid --pts: {other}")),
                 })
             }
-            "--rate" => options.rate = value()?.parse().map_err(|_| "rate inválido")?,
-            "--channels" => options.channels = value()?.parse().map_err(|_| "channels inválido")?,
+            "--rate" => options.rate = value()?.parse().map_err(|_| "invalid rate")?,
+            "--channels" => options.channels = value()?.parse().map_err(|_| "invalid channels")?,
             "--period-ms" => options.period_us = ms(value()?)?,
             "--device-delay-ms" => options.device_delay_us = ms(value()?)?,
             "--decode-delay-ms" => options.decode_delay_us = ms(value()?)?,
@@ -120,11 +120,11 @@ fn parse_options() -> Result<Options, String> {
                 let text = value()?;
                 let parts: Vec<&str> = text.split(':').collect();
                 if !(2..=3).contains(&parts.len()) {
-                    return Err(format!("--inject-gap SEG:MS[:DRENAJE_MS], no {text}"));
+                    return Err(format!("--inject-gap SEC:MS[:DRAIN_MS], not {text}"));
                 }
                 let at = parts[0]
                     .parse::<f64>()
-                    .map_err(|_| format!("segundo inválido: {}", parts[0]))?;
+                    .map_err(|_| format!("invalid second: {}", parts[0]))?;
                 let len = ms(parts[1].to_string())?;
                 let drain = match parts.get(2) {
                     Some(value) => ms(value.to_string())?,
@@ -136,37 +136,37 @@ fn parse_options() -> Result<Options, String> {
             "--elastic-max-ms" => options.gap_policy.elastic_max_us = ms(value()?)?,
             "--elastic-recover" => {
                 options.gap_policy.recover_ratio =
-                    value()?.parse().map_err(|_| "elastic-recover inválido")?
+                    value()?.parse().map_err(|_| "invalid elastic-recover")?
             }
             "--timeline" => {
                 let text = value()?;
                 let (from, to) = text
                     .split_once(':')
-                    .ok_or(format!("--timeline DESDE:HASTA, no {text}"))?;
+                    .ok_or(format!("--timeline FROM:TO, not {text}"))?;
                 let parse = |v: &str| {
                     v.parse::<f64>()
                         .map(|v| (v * 1e6) as i64)
-                        .map_err(|_| format!("segundo inválido: {v}"))
+                        .map_err(|_| format!("invalid second: {v}"))
                 };
                 options.timeline = Some((parse(from)?, parse(to)?));
             }
-            flag if flag.starts_with("--") => return Err(format!("opción desconocida: {flag}")),
+            flag if flag.starts_with("--") => return Err(format!("unknown option: {flag}")),
             path => options.traces.push(path.to_string()),
         }
     }
     if options.traces.is_empty() {
-        return Err("uso: audio_sim TRAZA.csv [...] [--live raw|smooth] [--pts raw|cont]".into());
+        return Err("usage: audio_sim TRACE.csv [...] [--live raw|smooth] [--pts raw|cont]".into());
     }
     if options.period_us <= 0 || !(1..=2).contains(&options.channels) {
-        return Err("period-ms > 0 y channels 1|2".into());
+        return Err("period-ms > 0 and channels 1|2".into());
     }
     Ok(options)
 }
 
-/// Simula un atasco de red: nada llega en `[at, at+len)`. Lo retenido se
-/// entrega a partir de `at+len`: de golpe (`drain = 0`) o repartido
-/// linealmente en `drain` µs, como un enlace WiFi que se recupera despacio.
-/// Los paquetes que ya iban a llegar en esa ventana de drenaje no se adelantan.
+/// Simulates a network stall: nothing arrives in `[at, at+len)`. What was held
+/// back is delivered from `at+len` on: all at once (`drain = 0`) or spread
+/// linearly over `drain` µs, like a WiFi link that recovers slowly. Packets
+/// that were already due in that drain window are not moved earlier.
 fn inject_gap(trace: &mut Trace, at: i64, len: i64, drain: i64) {
     let release = at + len;
     let end = release + drain;
@@ -174,7 +174,7 @@ fn inject_gap(trace: &mut Trace, at: i64, len: i64, drain: i64) {
         if let Event::Packet { arrival_us, .. } = event
             && (at..end).contains(arrival_us)
         {
-            // Mapeo lineal de [at, end) a [release, end): monótono.
+            // Linear mapping of [at, end) to [release, end): monotonic.
             let progress = (*arrival_us - at) as f64 / (end - at) as f64;
             *arrival_us = release + (progress * drain as f64) as i64;
         }
@@ -205,12 +205,12 @@ fn load_trace(path: &str) -> Result<Trace, String> {
         }
         let cols: Vec<&str> = line.split(',').collect();
         if cols.len() < 6 {
-            return Err(format!("{path}: línea inválida: {line}"));
+            return Err(format!("{path}: invalid line: {line}"));
         }
         let parse = |index: usize| -> Result<i64, String> {
             cols[index]
                 .parse::<i64>()
-                .map_err(|_| format!("{path}: valor inválido: {line}"))
+                .map_err(|_| format!("{path}: invalid value: {line}"))
         };
         events.push(Event::Packet {
             arrival_us: parse(0)?,
@@ -226,8 +226,8 @@ fn load_trace(path: &str) -> Result<Trace, String> {
     })
 }
 
-/// Igual que `cam_core::clock::RtpClock` (1 MHz), pero con la llegada
-/// simulada como base en lugar de `Instant::now()`.
+/// Same as `cam_core::clock::RtpClock` (1 MHz), but based on the simulated
+/// arrival instead of `Instant::now()`.
 struct SimRtpClock {
     base: Option<(u32, i64)>,
 }
@@ -315,7 +315,7 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
         })
         .unwrap_or(0);
 
-    // Audio decodificado pendiente de entregar al sink (llegada + decode).
+    // Decoded audio waiting to be delivered to the sink (arrival + decode).
     let mut pending: VecDeque<(i64, i64, u32)> = VecDeque::new();
     let mut connection = Connection::new(base);
     let mut phase = 0.0;
@@ -420,7 +420,7 @@ fn run(trace: &Trace, options: &Options, live_mode: LiveMode, pts_mode: PtsMode)
         let stats = sink.stats();
         if options.events {
             for event in sink.take_events().0 {
-                println!("   evento {event}");
+                println!("   event {event}");
             }
         }
         if let Some((from, to)) = options.timeline
@@ -591,7 +591,7 @@ fn summarize_trace(path: &str, trace: &Trace) {
     let minutes = end_us as f64 / 60_000_000.0;
     println!("== {path}");
     println!(
-        "   duración {:.1} s, vídeo {} paq ({:.1} fps), audio {} paq, contenido {:.1} s, reconexiones {reconnects}",
+        "   duration {:.1} s, video {} pkts ({:.1} fps), audio {} pkts, content {:.1} s, reconnects {reconnects}",
         end_us as f64 / 1e6,
         video_transit.len(),
         video_transit.len() as f64 / (end_us as f64 / 1e6),
@@ -599,35 +599,35 @@ fn summarize_trace(path: &str, trace: &Trace) {
         content_us as f64 / 1e6
     );
     println!(
-        "   jitter tránsito vídeo ms  p50 {:.0}  p95 {:.0}  p99 {:.0}  máx {:.0}",
+        "   video transit jitter ms   p50 {:.0}  p95 {:.0}  p99 {:.0}  max {:.0}",
         percentile(&video_jitter, 50.0),
         percentile(&video_jitter, 95.0),
         percentile(&video_jitter, 99.0),
         percentile(&video_jitter, 100.0)
     );
     println!(
-        "   jitter tránsito audio ms  p50 {:.0}  p95 {:.0}  p99 {:.0}  máx {:.0}",
+        "   audio transit jitter ms   p50 {:.0}  p95 {:.0}  p99 {:.0}  max {:.0}",
         percentile(&audio_jitter, 50.0),
         percentile(&audio_jitter, 95.0),
         percentile(&audio_jitter, 99.0),
         percentile(&audio_jitter, 100.0)
     );
     println!(
-        "   huecos llegada audio ms   p50 {:.0}  p95 {:.0}  p99 {:.0}  máx {:.0}",
+        "   audio arrival gaps ms     p50 {:.0}  p95 {:.0}  p99 {:.0}  max {:.0}",
         percentile(&audio_gaps, 50.0),
         percentile(&audio_gaps, 95.0),
         percentile(&audio_gaps, 99.0),
         percentile(&audio_gaps, 100.0)
     );
     println!(
-        "   Δpts audio ms  min {:.0}  p50 {:.0}  máx {:.0} (contenido 128)   Δpts vídeo p50 {:.0}",
+        "   Δpts audio ms  min {:.0}  p50 {:.0}  max {:.0} (content 128)   Δpts video p50 {:.0}",
         percentile(&audio_pts_delta, 0.0),
         percentile(&audio_pts_delta, 50.0),
         percentile(&audio_pts_delta, 100.0),
         percentile(&video_pts_delta, 50.0)
     );
     println!(
-        "   saltos atrás del ancla de vídeo >80 ms: {anchor_backjumps} ({:.1}/min)",
+        "   video anchor backward jumps >80 ms: {anchor_backjumps} ({:.1}/min)",
         anchor_backjumps as f64 / minutes.max(1e-9)
     );
 }
@@ -635,13 +635,13 @@ fn summarize_trace(path: &str, trace: &Trace) {
 fn print_header() {
     println!(
         "   {:<17} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>5} {:>7} {:>9} {:>9} {:>8} {:>9}",
-        "variante",
-        "corte%",
-        "vacía",
-        "espera",
+        "variant",
+        "cut%",
+        "empty",
+        "wait",
         "wsola",
-        "descart",
-        "cortes",
+        "dropped",
+        "cuts",
         "seeks",
         "catch%",
         "lat p50",
@@ -651,7 +651,7 @@ fn print_header() {
     );
     println!(
         "   {:<17} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>5} {:>7} {:>9} {:>9} {:>8} {:>9}",
-        "", "", "ms", "ms", "ms", "ms", "/min", "", "", "ms", "ms", "|ms|", "máx ms"
+        "", "", "ms", "ms", "ms", "ms", "/min", "", "", "ms", "ms", "|ms|", "max ms"
     );
 }
 
@@ -728,7 +728,7 @@ fn main() {
             print_row(&name, &result);
         }
         println!(
-            "   (métricas desde t=5 s; corte% = silencio/tiempo; cortes = eventos de silencio; lat = sobre el tránsito mínimo)"
+            "   (metrics from t=5 s; cut% = silence/time; cuts = silence events; lat = above minimum transit)"
         );
     }
 }

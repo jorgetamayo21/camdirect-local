@@ -120,11 +120,11 @@ impl App {
                 }
                 Err(err) => {
                     eprintln!("audio: {err}");
-                    (None, Some(format!("audio no disponible: {err}")))
+                    (None, Some(format!("audio not available: {err}")))
                 }
             }
         } else {
-            (None, Some("audio deshabilitado".to_string()))
+            (None, Some("audio disabled".to_string()))
         };
 
         let sink = audio.as_ref().map(|value| value.sink.clone());
@@ -139,16 +139,16 @@ impl App {
 
     fn status(&self) -> String {
         if self.config.is_none() {
-            return "sin configuración".to_string();
+            return "not configured".to_string();
         }
         if let Some(pipeline) = &self.pipeline {
             return pipeline
                 .status
                 .lock()
                 .map(|value| value.clone())
-                .unwrap_or_else(|_| "estado desconocido".to_string());
+                .unwrap_or_else(|_| "unknown status".to_string());
         }
-        "iniciando".to_string()
+        "starting".to_string()
     }
 
     fn open_settings(&mut self) {
@@ -206,10 +206,10 @@ impl App {
         if let Some(pipeline) = &self.pipeline {
             let generation = pipeline.generation.load(Ordering::Relaxed);
             if generation != self.generation {
-                // El audio lo resetea el hilo de audio al recibir el primer
-                // paquete de la nueva generación, en orden con los datos. Un
-                // reset desde aquí depende del repintado de la UI y puede
-                // vaciar la cola con el audio nuevo ya sonando.
+                // The audio thread resets audio when it receives the first
+                // packet of the new generation, in order with the data. A
+                // reset from here depends on the UI repaint and could clear
+                // the queue while the new audio is already playing.
                 self.generation = generation;
                 self.queue.clear();
             }
@@ -226,7 +226,7 @@ impl App {
         {
             config.camera.stream = 12;
             self.start_runtime(config);
-            self.note = Some("Principal inestable: usando Substream".to_string());
+            self.note = Some("Main stream unstable: using Substream".to_string());
             return;
         }
         for frame in incoming {
@@ -306,9 +306,9 @@ impl App {
             });
         } else {
             let message = if self.config.is_some() {
-                "Conectando..."
+                "Connecting..."
             } else {
-                "Configurá la cámara en Ajustes"
+                "Set up the camera in Settings"
             };
             ui.centered_and_justified(|ui| {
                 ui.label(message);
@@ -358,7 +358,7 @@ impl App {
                         self.axis_button(ui, "←", Axis::Left);
                         let stop = ui
                             .add(egui::Button::new("■").min_size(egui::vec2(40.0, 34.0)))
-                            .on_hover_text("Detener movimiento PTZ (no corta el vídeo)");
+                            .on_hover_text("Stop PTZ movement (video keeps playing)");
                         if stop.clicked() {
                             self.stop_motion();
                             self.send_ptz(Command::Stop(self.ptz_speed));
@@ -373,25 +373,23 @@ impl App {
                     });
             });
             ui.label(
-                egui::RichText::new(
-                    "Mantené una flecha o usá el teclado (↑↓←→); al soltar se detiene.",
-                )
-                .small(),
+                egui::RichText::new("Hold an arrow or use the keyboard (↑↓←→); release to stop.")
+                    .small(),
             );
 
             if ui
                 .add_sized(
                     [ui.available_width(), 28.0],
-                    egui::Button::new("Giro continuo"),
+                    egui::Button::new("Continuous pan"),
                 )
-                .on_hover_text("Giro horizontal continuo; se detiene con ■")
+                .on_hover_text("Continuous horizontal pan; stop with ■")
                 .clicked()
             {
                 self.send_ptz(Command::Auto(self.ptz_speed));
             }
             ui.add(
                 egui::Slider::new(&mut self.ptz_speed, 1..=63)
-                    .text("Velocidad")
+                    .text("Speed")
                     .clamping(egui::SliderClamping::Always),
             );
 
@@ -428,19 +426,19 @@ impl App {
                 .map(|config| config.presets.clone())
                 .unwrap_or_default();
             if presets.is_empty() {
-                ui.label("Sin presets");
+                ui.label("No presets");
             }
             for preset in presets {
                 ui.horizontal(|ui| {
                     let label = format!("{} {}", preset.number, preset.label);
                     ui.label(label);
-                    if ui.small_button("Ir").clicked() {
+                    if ui.small_button("Go").clicked() {
                         self.send_ptz(Command::Goto(preset.number));
                     }
                     if ui.small_button("Set").clicked() {
                         self.send_ptz(Command::Set(preset.number));
                     }
-                    if ui.small_button("Borrar").clicked() {
+                    if ui.small_button("Delete").clicked() {
                         self.send_ptz(Command::Clear(preset.number));
                     }
                 });
@@ -457,7 +455,7 @@ impl App {
             return;
         }
         let mut open = true;
-        egui::Window::new("Ajustes")
+        egui::Window::new("Settings")
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
@@ -469,15 +467,15 @@ impl App {
                         ui.text_edit_singleline(&mut self.draft.camera.host);
                         ui.end_row();
 
-                        ui.label("Puerto");
+                        ui.label("Port");
                         ui.add(egui::DragValue::new(&mut self.draft.camera.port).range(1..=65535));
                         ui.end_row();
 
-                        ui.label("Usuario");
+                        ui.label("User");
                         ui.text_edit_singleline(&mut self.draft.camera.username);
                         ui.end_row();
 
-                        ui.label("Contraseña");
+                        ui.label("Password");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.draft.camera.password)
                                 .password(true),
@@ -487,7 +485,7 @@ impl App {
                         ui.label("Stream");
                         egui::ComboBox::from_id_salt("stream")
                             .selected_text(if self.draft.camera.stream == 11 {
-                                "Principal 1280x720"
+                                "Main 1280x720"
                             } else {
                                 "Substream 640x360"
                             })
@@ -500,29 +498,25 @@ impl App {
                                 ui.selectable_value(
                                     &mut self.draft.camera.stream,
                                     11,
-                                    "Principal 1280x720",
+                                    "Main 1280x720",
                                 );
                             });
                         ui.end_row();
 
                         ui.label("Audio");
-                        ui.checkbox(&mut self.draft.audio_enabled, "Habilitado");
+                        ui.checkbox(&mut self.draft.audio_enabled, "Enabled");
                         ui.end_row();
 
-                        ui.label("Dispositivo");
+                        ui.label("Device");
                         let selected = self
                             .draft
                             .audio_device
                             .clone()
-                            .unwrap_or_else(|| "Predeterminado".to_string());
+                            .unwrap_or_else(|| "Default".to_string());
                         egui::ComboBox::from_id_salt("audio_device")
                             .selected_text(selected)
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.draft.audio_device,
-                                    None,
-                                    "Predeterminado",
-                                );
+                                ui.selectable_value(&mut self.draft.audio_device, None, "Default");
                                 for device in self.audio_devices.clone() {
                                     ui.selectable_value(
                                         &mut self.draft.audio_device,
@@ -533,7 +527,7 @@ impl App {
                             });
                         ui.end_row();
 
-                        ui.label("Velocidad PTZ");
+                        ui.label("PTZ speed");
                         ui.add(egui::Slider::new(&mut self.draft.ptz_speed, 1..=63));
                         ui.end_row();
                     });
@@ -553,7 +547,7 @@ impl App {
                 if let Some(index) = remove {
                     self.draft.presets.remove(index);
                 }
-                if ui.button("Agregar preset").clicked() {
+                if ui.button("Add preset").clicked() {
                     let next = (1..=255).find(|number| {
                         !self
                             .draft
@@ -573,10 +567,10 @@ impl App {
                     ui.colored_label(egui::Color32::from_rgb(240, 100, 100), error);
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Guardar").clicked() {
+                    if ui.button("Save").clicked() {
                         self.save_settings();
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button("Cancel").clicked() {
                         self.stop_motion();
                         self.settings_open = false;
                         self.settings_error = None;
@@ -608,7 +602,7 @@ impl eframe::App for App {
                         ui.label(note);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Ajustes").clicked() {
+                        if ui.button("Settings").clicked() {
                             self.open_settings();
                         }
                         let label = self
@@ -616,7 +610,7 @@ impl eframe::App for App {
                             .as_ref()
                             .map(|config| {
                                 if config.camera.stream == 11 {
-                                    "Principal 720p"
+                                    "Main 720p"
                                 } else {
                                     "Substream 360p"
                                 }

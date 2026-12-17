@@ -87,10 +87,10 @@ def main():
 
     data, used, skipped = extract_h264(args.frames_dir)
     if not data:
-        print("No se encontraron frames H264 en la captura.", file=sys.stderr)
+        print("No H264 frames found in the capture.", file=sys.stderr)
         return 1
     if used == 0:
-        print("No se pudo extraer vídeo.", file=sys.stderr)
+        print("Could not extract video.", file=sys.stderr)
         return 1
 
     h264_path = os.path.join(args.frames_dir, "playback.h264")
@@ -108,7 +108,7 @@ def main():
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         err = (result.stderr or "").strip()
-        print("ffmpeg falló:", err[:500], file=sys.stderr)
+        print("ffmpeg failed:", err[:500], file=sys.stderr)
         return 1
     os.chmod(out_path, 0o600)
 

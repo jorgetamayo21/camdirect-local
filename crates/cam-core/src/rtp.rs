@@ -33,7 +33,7 @@ impl RtpPacket {
             offset += 4 + 4 * usize::from(words);
         }
         if offset > data.len() {
-            return Err(Error::Protocol("RTP payload fuera de rango".to_string()));
+            return Err(Error::Protocol("RTP payload out of range".to_string()));
         }
         Ok(Self {
             payload_type,

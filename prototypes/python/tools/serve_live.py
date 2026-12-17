@@ -100,7 +100,7 @@ def main():
     server.daemon_threads = True
     ip = lan_ip(os.environ.get("CAM_IP", "192.0.2.10"))
     print(f"URL: http://{ip}:{args.port}/", file=sys.stderr, flush=True)
-    print("Ctrl-C para detener", file=sys.stderr, flush=True)
+    print("Ctrl-C to stop", file=sys.stderr, flush=True)
 
     def stop(_signum, _frame):
         raise KeyboardInterrupt

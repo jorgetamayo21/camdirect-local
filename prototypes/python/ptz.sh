@@ -6,13 +6,13 @@ CAM_IP="${CAM_IP:-192.0.2.10}"
 
 usage() {
   cat <<'EOF'
-Uso:
-  ./ptz.sh up|down|left|right [speed]        pulso corto con auto-stop
-  ./ptz.sh move DIR [speed] [segundos]       movimiento continuo y stop
-  ./ptz.sh stop                              detener motores
-  ./ptz.sh home                              ir a posición home (preset 0)
+Usage:
+  ./ptz.sh up|down|left|right [speed]        short pulse with auto-stop
+  ./ptz.sh move DIR [speed] [seconds]        continuous move, then stop
+  ./ptz.sh stop                              stop the motors
+  ./ptz.sh home                              go to home position (preset 0)
   ./ptz.sh goto|set|clear N                  presets (0-255)
-  ./ptz.sh auto                              crucero horizontal
+  ./ptz.sh auto                              horizontal cruise
   ./ptz.sh zoom-in|zoom-out|focus-near|focus-far
 
 speed: 1-63 (default 20)
@@ -23,7 +23,7 @@ EOF
 [[ $# -ge 1 ]] || usage
 
 if [[ ! -r "$ENV_FILE" ]]; then
-  echo "Falta $ENV_FILE con CAM_USER y CAM_PASS" >&2
+  echo "Missing $ENV_FILE with CAM_USER and CAM_PASS" >&2
   exit 1
 fi
 
@@ -33,7 +33,7 @@ set -a
 set +a
 
 if [[ -z "${CAM_USER:-}" || -z "${CAM_PASS:-}" ]]; then
-  echo "CAM_USER/CAM_PASS vacíos en $ENV_FILE" >&2
+  echo "CAM_USER/CAM_PASS empty in $ENV_FILE" >&2
   exit 1
 fi
 
@@ -42,7 +42,7 @@ BASE="http://${CAM_IP}/cgi-bin/hi3510"
 
 clamp_speed() {
   local s="${1:-20}"
-  [[ "$s" =~ ^[0-9]+$ ]] || { echo "speed inválido: $s" >&2; exit 1; }
+  [[ "$s" =~ ^[0-9]+$ ]] || { echo "invalid speed: $s" >&2; exit 1; }
   (( s < 1 )) && s=1
   (( s > 63 )) && s=63
   printf '%s' "$s"
@@ -51,7 +51,7 @@ clamp_speed() {
 check() {
   local body="$1"
   if [[ "${body,,}" != *success* || "${body,,}" == *error* ]]; then
-    echo "Cámara rechazó el comando: $body" >&2
+    echo "Camera rejected the command: $body" >&2
     exit 1
   fi
   printf '%s\n' "$body"
@@ -67,7 +67,7 @@ ptz_act() {
 preset() {
   local act="$1" number="$2" extra="${3:-}" body
   [[ "$number" =~ ^[0-9]+$ ]] && (( number <= 255 )) || {
-    echo "preset inválido: $number" >&2
+    echo "invalid preset: $number" >&2
     exit 1
   }
   body="$(curl -fsS -H "Authorization: Basic $TOKEN" \
@@ -85,7 +85,7 @@ case "$cmd" in
     [[ "$dir" =~ ^(up|down|left|right)$ ]] || usage
     speed="$(clamp_speed "${3:-20}")"
     secs="${4:-1}"
-    [[ "$secs" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "segundos inválido: $secs" >&2; exit 1; }
+    [[ "$secs" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "invalid seconds: $secs" >&2; exit 1; }
     trap 'ptz_act stop 0 "$speed" >/dev/null 2>&1 || true' EXIT INT TERM
     ptz_act "$dir" 0 "$speed" >/dev/null
     sleep "$secs"
@@ -99,13 +99,13 @@ case "$cmd" in
     preset goto 0
     ;;
   goto)
-    preset goto "${2:?falta número de preset}"
+    preset goto "${2:?missing preset number}"
     ;;
   set)
-    preset set "${2:?falta número de preset}" "&-status=1"
+    preset set "${2:?missing preset number}" "&-status=1"
     ;;
   clear)
-    preset set "${2:?falta número de preset}" "&-status=0"
+    preset set "${2:?missing preset number}" "&-status=0"
     ;;
   auto)
     ptz_act auto 0 "$(clamp_speed "${2:-20}")"

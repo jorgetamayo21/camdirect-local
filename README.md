@@ -1,53 +1,53 @@
 # CamDirect Local
 
-Cliente de escritorio local para cámaras EseeCloud/JUAN con API HTTP compatible.
-La app conecta directo a la cámara: sin nube, sin host y sin servidor.
+Local desktop client for EseeCloud/JUAN cameras with a compatible HTTP API.
+The app connects straight to the camera: no cloud, no host and no server.
 
-## Estado
+## Status
 
-Release estable `v0.1.2`: Linux AppImage con FFmpeg LGPL y paquete Arch
-([Releases](https://github.com/jorgetamayo21/camdirect-local/releases)). Audio con
-reloj de reproducción suavizado, latencia elástica ante huecos de red, catch-up
-WSOLA, buffer adaptativo y registro de
-eventos de audio/red. La app es Rust + egui + FFmpeg, con PTZ por mouse y flechas del
-teclado. Los prototipos Python/JS quedan como referencia.
+Stable release `v0.1.2`: Linux AppImage with LGPL FFmpeg and an Arch package
+([Releases](https://github.com/jorgetamayo21/camdirect-local/releases)). Audio
+with a smoothed playout clock, elastic latency for network gaps, WSOLA
+catch-up, an adaptive buffer and audio/network event logging. The app is
+Rust + egui + FFmpeg, with PTZ by mouse and keyboard arrows. The Python/JS
+prototypes remain as a reference.
 
-Objetivo v1 (Linux):
+v1 goal (Linux):
 
-- Ver vídeo H.264 con audio AAC.
-- Mover la cámara por PTZ.
-- Guardar y usar presets.
-- Ventana de ajustes.
-- App autocontenida, sin `ffplay` externo.
+- Show H.264 video with AAC audio.
+- Move the camera with PTZ.
+- Save and use presets.
+- Settings window.
+- Self-contained app, no external `ffplay`.
 
-## Estructura
+## Layout
 
 ```text
-crates/cam-core/       protocolo, red, demux, PTS, PTZ
-crates/camdesktop/     app de escritorio
-docs/                  plan, protocolo, audio, releases, seguridad
-packaging/             FFmpeg LGPL, AppImage, Arch
-prototypes/python/     scripts Python/JS de referencia
-assets/                iconos e imágenes
-scripts/               helpers de desarrollo
+crates/cam-core/       protocol, network, demux, PTS, PTZ
+crates/camdesktop/     desktop app
+docs/                  plan, protocol, audio, releases, security
+packaging/             LGPL FFmpeg, AppImage, Arch
+prototypes/python/     reference Python/JS scripts
+assets/                icons and images
+scripts/               development helpers
 ```
 
-## Configuración
+## Configuration
 
-`~/.config/wifi_cam.env` (modo 600, fuera del repo):
+`~/.config/wifi_cam.env` (mode 600, outside the repo):
 
 ```bash
 CAM_USER=admin
 CAM_PASS=<device_password>
-CAM_IP=<IP local de tu cámara>
+CAM_IP=<local IP of your camera>
 ```
 
-Sin `CAM_IP` se usa `192.0.2.10`, una IP de documentación que no responde.
-Cómo obtener la `device_password`: runbook en `AGENTS.md`.
+Without `CAM_IP` the default is `192.0.2.10`, a documentation IP that does not
+answer. How to get the `device_password`: runbook in `AGENTS.md`.
 
-## Prototipos
+## Prototypes
 
-Requieren `~/.config/wifi_cam.env` (ver arriba).
+They require `~/.config/wifi_cam.env` (see above).
 
 ```bash
 ./prototypes/python/watch.sh
@@ -56,22 +56,22 @@ Requieren `~/.config/wifi_cam.env` (ver arriba).
 ./prototypes/python/snapshot.sh
 ```
 
-El visor HLS con host queda como prototipo opcional:
+The HLS viewer with a host remains an optional prototype:
 
 ```bash
 ./prototypes/python/live.sh
 ```
 
-No es necesario para la app final.
+It is not needed for the final app.
 
-`prototypes/python/capture-playback.sh` guarda grabaciones de la microSD
-reproducidas en el portal web del fabricante. Inicias sesión tú, a mano, y solo
-captura lo que tu navegador ya recibe. Úsalo solo con tu propia cuenta y tus
-propias grabaciones, y revisa los términos de servicio del portal.
+`prototypes/python/capture-playback.sh` saves microSD recordings played back in
+the manufacturer's web portal. You sign in yourself, by hand, and it only
+captures what your browser already receives. Use it only with your own account
+and your own recordings, and review the portal's terms of service.
 
-## Instalación Linux
+## Linux installation
 
-Releases estables: [GitHub Releases](https://github.com/jorgetamayo21/camdirect-local/releases).
+Stable releases: [GitHub Releases](https://github.com/jorgetamayo21/camdirect-local/releases).
 
 Arch Linux:
 
@@ -80,32 +80,35 @@ cd packaging/arch
 makepkg -si
 ```
 
-También hay AppImage autocontenida en cada release. Proceso de publicación en
+Every release also ships a self-contained AppImage. Publishing process in
 `docs/RELEASING.md`.
 
-## Desarrollo
+## Development
 
 ```bash
 cargo check
 ./scripts/check.sh
 ```
 
-Estado de audio y ensayos: `docs/AUDIO.md`. Plan y roadmap: `docs/PLAN.md`.
-Releases: `docs/RELEASING.md`.
+Audio status and experiments: `docs/AUDIO.md`. Plan and roadmap:
+`docs/PLAN.md`. Releases: `docs/RELEASING.md`.
 
-## Seguridad
+All project text (code, identifiers, comments, UI, logs, docs and commit
+messages) is written in English.
 
-- No versionar credenciales, capturas, HAR, PCAP ni vídeo.
-- La contraseña de la cámara vive fuera del repo, en `~/.config/wifi_cam.env` (600).
-- Config de la app: `~/.config/camdirect-local/config.toml` (600).
+## Security
 
-Ver `SECURITY.md`.
+- Do not version credentials, captures, HAR, PCAP or video.
+- The camera password lives outside the repo, in `~/.config/wifi_cam.env` (600).
+- App config: `~/.config/camdirect-local/config.toml` (600).
 
-## Licencia
+See `SECURITY.md`.
 
-MIT para el código de CamDirect Local.
+## License
 
-Terceros:
+MIT for the CamDirect Local code.
 
-- FFmpeg: LGPL, enlazado dinámicamente en la distribución.
-- hls.js: Apache-2.0, solo en prototipos.
+Third parties:
+
+- FFmpeg: LGPL, dynamically linked in the distribution.
+- hls.js: Apache-2.0, prototypes only.

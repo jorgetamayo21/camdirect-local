@@ -6,7 +6,7 @@ CAM_IP="${CAM_IP:-192.0.2.10}"
 OUT="${1:-snapshot-$(date +%Y%m%d-%H%M%S).jpg}"
 
 if [[ ! -r "$ENV_FILE" ]]; then
-  echo "Falta $ENV_FILE con CAM_USER y CAM_PASS" >&2
+  echo "Missing $ENV_FILE with CAM_USER and CAM_PASS" >&2
   exit 1
 fi
 
@@ -16,7 +16,7 @@ set -a
 set +a
 
 if [[ -z "${CAM_USER:-}" || -z "${CAM_PASS:-}" ]]; then
-  echo "CAM_USER/CAM_PASS vacíos en $ENV_FILE" >&2
+  echo "CAM_USER/CAM_PASS empty in $ENV_FILE" >&2
   exit 1
 fi
 

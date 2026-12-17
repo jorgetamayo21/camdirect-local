@@ -1,27 +1,26 @@
-# Seguridad
+# Security
 
-## Versiones
+## Versions
 
-Proyecto en pre-release. No hay versiones soportadas todavía.
+Pre-release project. There are no supported versions yet.
 
-## Reportar
+## Reporting
 
-Usar GitHub Security Advisories del repositorio. No abrir un issue público con
-detalles sensibles.
+Use the repository's GitHub Security Advisories. Do not open a public issue
+with sensitive details.
 
-## Reglas
+## Rules
 
-- No commitear `CAM_PASS`, `device_password`, cookies, tokens ni HAR/PCAP.
-- No commitear vídeo, snapshots ni frames de la cámara.
-- La contraseña local vive en `~/.config/wifi_cam.env` (600), fuera del repo.
-- La configuración futura de la app vivirá en
-  `~/.config/camdirect-local/config.toml` (600).
-- No exponer la cámara a internet ni abrir puertos del router.
-- La app es LAN-only.
-- Antes de publicar el repo, reemplazar IP, MAC, ID P2P y datos del host por
+- Do not commit `CAM_PASS`, `device_password`, cookies, tokens or HAR/PCAP files.
+- Do not commit video, snapshots or frames from the camera.
+- The local password lives in `~/.config/wifi_cam.env` (600), outside the repo.
+- The app configuration lives in `~/.config/camdirect-local/config.toml` (600).
+- Do not expose the camera to the internet or open router ports.
+- The app is LAN-only.
+- Before publishing the repo, replace IP, MAC, P2P ID and host data with
   placeholders.
 
-## Alcance
+## Scope
 
-La app habla con la cámara del usuario en su red local. No incluye nube, relay
-P2P ni telemetría.
+The app talks to the user's camera on their local network. It includes no
+cloud, P2P relay or telemetry.

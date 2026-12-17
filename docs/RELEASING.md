@@ -1,65 +1,65 @@
 # Releases
 
-Política: versionado SemVer con tags estables `vX.Y.Z`. `main` es desarrollo y
-no se publica como paquete rolling.
+Policy: SemVer versioning with stable `vX.Y.Z` tags. `main` is the development
+branch and is not published as a rolling package.
 
 
-## Estado publicado
+## Published
 
-- `v0.1.2` (2026-12-16): latencia elástica para huecos de red (`GapPolicy`):
-  el silencio de un hueco queda como atraso (tope 800 ms) y se recupera al
-  2.5 %, sin descartar audio ni acelerar a 1.25×; el vídeo sigue al audio.
-  Mismos assets que `v0.1.1` con la versión nueva.
-- `v0.1.1` (2026-12-15): primer release del repositorio público.
-  - Assets: `CamDirectLocal-0.1.1-x86_64.AppImage`, su `.sha256` y
-    `camdirect-local-0.1.1.tar.gz` (fuente para el PKGBUILD).
-  - Audio: reloj de reproducción suavizado (`PlayoutClock`) con warmup de
-    arranque, registro de eventos de audio, reconexión inmediata con causa en
-    el log y descarte de paquetes RTP inválidos sin cortar la conexión.
-- `v0.1.0` (2026-12-14): el tag existe, pero su release se publicó en el
-  repositorio privado anterior, antes de reescribir el historial. Este
-  repositorio no tiene release `v0.1.0`.
+- `v0.1.2` (2026-12-16): elastic latency for network gaps (`GapPolicy`):
+  the silence of a gap becomes delay (capped at 800 ms) and is recovered at
+  2.5 %, without dropping audio or speeding up to 1.25×; video follows audio.
+  Same assets as `v0.1.1` with the new version.
+- `v0.1.1` (2026-12-15): first release of the public repository.
+  - Assets: `CamDirectLocal-0.1.1-x86_64.AppImage`, its `.sha256` and
+    `camdirect-local-0.1.1.tar.gz` (source for the PKGBUILD).
+  - Audio: smoothed playout clock (`PlayoutClock`) with a startup warmup,
+    audio event logging, immediate reconnection with the cause in the log and
+    dropping of invalid RTP packets without closing the connection.
+- `v0.1.0` (2026-12-14): the tag exists, but its release was published in the
+  former private repository, before the history was rewritten. This
+  repository has no `v0.1.0` release.
 
-## Versionado
+## Versioning
 
-- `v0.1.x`: fixes compatibles.
-- `v0.2.0`: features o cambios de configuración/protocolo.
-- Opcional: `vX.Y.Z-rc.N` antes de estable.
-- Un tag = un GitHub Release con todos los artefactos disponibles.
+- `v0.1.x`: compatible fixes.
+- `v0.2.0`: features or configuration/protocol changes.
+- Optional: `vX.Y.Z-rc.N` before stable.
+- One tag = one GitHub Release with every available artifact.
 
-## Antes de tag
+## Before tagging
 
-1. Actualizar `pkgver` en `packaging/arch/PKGBUILD` y, si corresponde,
-   `Cargo.toml` y documentación.
-2. Pasar `./scripts/check.sh`.
-3. Probar app real: vídeo, audio, PTZ y reconexión.
-4. Commitear todos los cambios.
+1. Update `pkgver` in `packaging/arch/PKGBUILD` and, where relevant,
+   `Cargo.toml` and the docs.
+2. Pass `./scripts/check.sh`.
+3. Test the real app: video, audio, PTZ and reconnection.
+4. Commit every change.
 
-## Tag y release
+## Tag and release
 
-Crear tag anotado y subirlo:
+Create an annotated tag and push it:
 
 ```bash
 git tag -a vX.Y.Z -m "CamDirect Local X.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Con el árbol limpio y `HEAD` en el tag, ejecutar:
+With a clean tree and `HEAD` on the tag, run:
 
 ```bash
 ./scripts/release.sh
 ```
 
-El script:
+The script:
 
-- verifica `HEAD == tag`;
-- corre `./scripts/check.sh`;
-- construye la AppImage desde ese tag y genera `.sha256`;
-- crea `camdirect-local-<version>.tar.gz` con `git archive` desde el tag;
-- crea/actualiza el GitHub Release con AppImage, checksum y tarball;
-- actualiza `sha256sums` del PKGBUILD estable.
+- checks `HEAD == tag`;
+- runs `./scripts/check.sh`;
+- builds the AppImage from that tag and produces `.sha256`;
+- creates `camdirect-local-<version>.tar.gz` with `git archive` from the tag;
+- creates/updates the GitHub Release with the AppImage, checksum and tarball;
+- updates the stable PKGBUILD `sha256sums`.
 
-Después commitear el checksum del PKGBUILD:
+Then commit the PKGBUILD checksum:
 
 ```bash
 git add packaging/arch/PKGBUILD
@@ -69,8 +69,8 @@ git push origin main
 
 ## Arch Linux
 
-`packaging/arch/PKGBUILD` instala `camdirect-local` desde el tarball del release.
-Verificar con:
+`packaging/arch/PKGBUILD` installs `camdirect-local` from the release tarball.
+Verify with:
 
 ```bash
 cd packaging/arch
@@ -79,10 +79,10 @@ makepkg --cleanbuild --force
 namcap PKGBUILD
 ```
 
-No se mantiene paquete `-git`; los releases estables son la única vía oficial.
+No `-git` package is maintained; stable releases are the only official path.
 
-## Windows / Android futuro
+## Future Windows / Android
 
-Cuando existan, sus artefactos se adjuntan al mismo tag `vX.Y.Z` (instalador
-Windows, APK/AAB Android) y se documentan en las notas del release. Si una
-plataforma se atrasa, el release incluye los assets disponibles.
+When they exist, their artifacts are attached to the same `vX.Y.Z` tag
+(Windows installer, Android APK/AAB) and documented in the release notes. If a
+platform lags behind, the release ships the assets that are available.

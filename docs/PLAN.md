@@ -1,121 +1,122 @@
-# CamDirect Local — Plan de implementación
+# CamDirect Local — Implementation plan
 
-## Decisiones cerradas
+## Settled decisions
 
-- Nombre: **CamDirect Local**.
-- Paquete/binario: `camdirect-local`.
-- Config: `~/.config/camdirect-local/config.toml` (modo 600).
-- Plataforma v1: **Linux**.
-- App autocontenida: sin `ffplay`, sin Python, sin navegador, sin host y sin servidor.
-- Conexión directa a la cámara por HTTP Basic.
-- Ventana de ajustes incluida.
-- PTZ con presets incluidos.
-- FFmpeg LGPL embebido en la app.
+- Name: **CamDirect Local**.
+- Package/binary: `camdirect-local`.
+- Config: `~/.config/camdirect-local/config.toml` (mode 600).
+- v1 platform: **Linux**.
+- Self-contained app: no `ffplay`, no Python, no browser, no host and no
+  server.
+- Direct connection to the camera over HTTP Basic.
+- Settings window included.
+- PTZ with presets included.
+- LGPL FFmpeg embedded in the app.
 
-## Objetivo v1
+## v1 goal
 
-App de escritorio que:
+A desktop app that:
 
-- Conecta directo a la cámara.
-- Ve vídeo H.264 con audio AAC.
-- Mueve la cámara por PTZ.
-- Guarda, usa y borra presets.
-- No requiere servicios externos ni procesos auxiliares.
+- Connects straight to the camera.
+- Shows H.264 video with AAC audio.
+- Moves the camera with PTZ.
+- Saves, uses and deletes presets.
+- Needs no external services or helper processes.
 
-## Estado actual reutilizable
+## Reusable current state
 
-Prototipos Python que sirven como referencia:
+Python prototypes that serve as a reference:
 
-- `prototypes/python/tools/live_demux.py`: parser SDP/RTP, separación H.264/AAC, PTS.
-- `prototypes/python/tools/ts_mux.py`: muxer MPEG-TS con PTS.
-- `prototypes/python/tools/direct_player.py`: reproducción directa sin host.
-- `prototypes/python/ptz.sh`: endpoints PTZ ya verificados.
-- `AGENTS.md`: protocolo, formato del stream, reloj RTP en microsegundos.
+- `prototypes/python/tools/live_demux.py`: SDP/RTP parser, H.264/AAC split, PTS.
+- `prototypes/python/tools/ts_mux.py`: MPEG-TS muxer with PTS.
+- `prototypes/python/tools/direct_player.py`: direct playback without a host.
+- `prototypes/python/ptz.sh`: PTZ endpoints already verified.
+- `AGENTS.md`: protocol, stream format, RTP clock in microseconds.
 
-El port a Rust reutiliza la lógica, no el código Python.
+The Rust port reuses the logic, not the Python code.
 
-## Arquitectura
+## Architecture
 
 ```text
-Cámara HTTP
+HTTP camera
   -> cam-core (Rust)
      -> HTTP Basic
-     -> parser SDP/RTP
+     -> SDP/RTP parser
      -> H.264 access units
      -> AAC/ADTS
      -> PTS (1 MHz)
      -> PTZ / snapshot
-     -> reconexión
+     -> reconnection
   -> camdesktop
-     -> decoder FFmpeg
-     -> vídeo: RGBA -> textura egui
+     -> FFmpeg decoder
+     -> video: RGBA -> egui texture
      -> audio: swresample -> cpal
-     -> UI, ajustes y presets
+     -> UI, settings and presets
 ```
 
 ### Crates
 
-- `crates/cam-core`: protocolo y red. Sin UI ni decoders.
-- `crates/camdesktop`: app `egui`, FFmpeg, `cpal`, hilos, configuración.
+- `crates/cam-core`: protocol and network. No UI or decoders.
+- `crates/camdesktop`: `egui` app, FFmpeg, `cpal`, threads, configuration.
 
-El núcleo queda reusable para Android/Android TV en una fase posterior.
+The core stays reusable for Android/Android TV in a later phase.
 
 ## Stack
 
-- Rust estable.
-- `eframe`/`egui` para UI.
-- `ffmpeg-next` 9.x contra FFmpeg LGPL.
-- `cpal` para salida de audio.
-- `ureq` para HTTP Basic.
-- `crossbeam-channel` para hilos.
-- `serde` + `toml` para configuración.
+- Stable Rust.
+- `eframe`/`egui` for the UI.
+- `ffmpeg-next` 9.x against LGPL FFmpeg.
+- `cpal` for audio output.
+- `ureq` for HTTP Basic.
+- `crossbeam-channel` for threads.
+- `serde` + `toml` for configuration.
 - `anyhow` / `thiserror`.
 - `log` + `env_logger`.
 
-## Funciones v1
+## v1 features
 
-### Ventana principal
+### Main window
 
-- Vídeo 16:9.
-- Pantalla completa.
-- Estado: conectando / en vivo / reconectando / error.
+- 16:9 video.
+- Fullscreen.
+- Status: connecting / live / reconnecting / error.
 - Mute.
-- Selector Principal/Substream.
+- Main/Substream selector.
 
-### Ventana de ajustes
+### Settings window
 
-- IP y puerto.
-- Usuario y contraseña.
-- Stream por defecto.
-- Dispositivo de audio.
-- Velocidad PTZ por defecto.
-- Guardar configuración.
-- Validar conexión con `/custom/OEM` o `/snapshot`.
-- Primera ejecución: abrir ajustes si no hay configuración.
+- IP and port.
+- User and password.
+- Default stream.
+- Audio device.
+- Default PTZ speed.
+- Save configuration.
+- Validate the connection with `/custom/OEM` or `/snapshot`.
+- First run: open settings if there is no configuration.
 
 ### PTZ
 
-- Flechas: pulso corto con auto-stop.
-- Mantener presionado: movimiento continuo y `stop` al soltar.
-- Stop y Giro continuo.
-- Slider de velocidad 1–63.
+- Arrows: short pulse with auto-stop.
+- Press and hold: continuous movement and `stop` on release.
+- Stop and continuous pan.
+- Speed slider 1–63.
 - Presets:
-  - Número, etiqueta y estado.
-  - Guardar, ir y borrar.
-  - Presets 1–8; Home no se expone.
-  - Etiquetas guardadas en la configuración local.
+  - Number, label and status.
+  - Save, go and delete.
+  - Presets 1–8; Home is not exposed.
+  - Labels stored in the local configuration.
 
-### Audio y vídeo
+### Audio and video
 
-- Decode H.264 con FFmpeg.
-- Parser ADTS propio y extradata para AAC.
-- Resample con `swresample` al formato del dispositivo.
-- Salida con `cpal`.
-- Reloj maestro de audio; vídeo por PTS.
-- Descarte de frames atrasados.
-- Reconexión con backoff.
+- H.264 decoding with FFmpeg.
+- Own ADTS parser and extradata for AAC.
+- Resampling with `swresample` to the device format.
+- Output with `cpal`.
+- Audio master clock; video by PTS.
+- Late frames dropped.
+- Reconnection with backoff.
 
-## Configuración propuesta
+## Proposed configuration
 
 ```toml
 [camera]
@@ -134,127 +135,128 @@ speed = 20
 
 [[ptz.presets]]
 number = 1
-label = "Entrada"
+label = "Entrance"
 ```
 
-La contraseña se guarda en el archivo con modo 600. No se registra en logs.
+The password is stored in the file with mode 600. It is never logged.
 
-## Empaquetado Linux
+## Linux packaging
 
-- Binario release.
-- FFmpeg LGPL mínimo:
-  - Decoders H.264 y AAC.
-  - Parser H.264.
+- Release binary.
+- Minimal LGPL FFmpeg:
+  - H.264 and AAC decoders.
+  - H.264 parser.
   - `libswscale`.
   - `libswresample`.
-  - Sin encoders, sin red, sin avformat.
-- Librerías en `lib/` junto al binario.
+  - No encoders, no network, no avformat.
+- Libraries in `lib/` next to the binary.
 - `rpath=$ORIGIN/lib`.
-- Entregas: AppImage y `.tar.gz`.
-- Incluir licencia de FFmpeg y la licencia propia.
-- Peso objetivo: **15–25 MB**.
+- Deliverables: AppImage and `.tar.gz`.
+- Include the FFmpeg license and our own license.
+- Target size: **15–25 MB**.
 
-## Peso estimado
+## Estimated size
 
-| Entrega | FFmpeg mínimo | FFmpeg completo |
+| Deliverable | Minimal FFmpeg | Full FFmpeg |
 |---|---|---|
 | Linux AppImage | 15–25 MB | 30–45 MB |
-| Linux binario + libs | 12–20 MB | 25–40 MB |
+| Linux binary + libs | 12–20 MB | 25–40 MB |
 | Windows ZIP | 12–20 MB | 25–40 MB |
 
-Desglose Linux típico:
+Typical Linux breakdown:
 
-- Binario Rust + egui: 6–10 MB.
-- FFmpeg mínimo: 5–8 MB.
+- Rust + egui binary: 6–10 MB.
+- Minimal FFmpeg: 5–8 MB.
 - Runtime/libs: 2–3 MB.
-- Compresión AppImage: total 15–25 MB.
+- AppImage compression: 15–25 MB total.
 
-## Fases
+## Phases
 
-### Fase 0 — Spike (completada)
+### Phase 0 — Spike (done)
 
-- Workspace Rust creado.
-- `cam-core`: conexión, SDP/RTP, extracción H.264/AAC, PTS.
-- Probe en `crates/camdesktop/examples/probe.rs`.
-- Verificado: 640x360, AAC 8 kHz mono, PTS monotónicos.
-- `ffmpeg-next` 9.1.0 funciona con FFmpeg 9.
+- Rust workspace created.
+- `cam-core`: connection, SDP/RTP, H.264/AAC extraction, PTS.
+- Probe in `crates/camdesktop/examples/probe.rs`.
+- Verified: 640x360, AAC 8 kHz mono, monotonic PTS.
+- `ffmpeg-next` 9.1.0 works with FFmpeg 9.
 
-Resultados en `docs/SPIKE.md`.
+Results in `docs/SPIKE.md`.
 
-### Fase 1 — Decode y audio (completada)
+### Phase 1 — Decoding and audio (done)
 
-- Decoder de vídeo a RGBA.
-- Parser ADTS y decoder AAC.
-- Resample y salida `cpal`.
-- Ventana mínima `egui`.
-- Prueba de sincronía de 5 minutos.
-- CPU y memoria medidos en debug.
+- Video decoder to RGBA.
+- ADTS parser and AAC decoder.
+- Resampling and `cpal` output.
+- Minimal `egui` window.
+- 5-minute sync test.
+- CPU and memory measured in debug.
 
-Resultados en `docs/PHASE1.md`.
+Results in `docs/PHASE1.md`.
 
-### Fase 2 — UI y PTZ (completada)
+### Phase 2 — UI and PTZ (done)
 
-- Ventana `egui` con vídeo.
-- Ventana de ajustes y persistencia.
-- PTZ con watchdog y presets.
-- Selector Principal/Substream.
-- Reconexión con generación de stream.
+- `egui` window with video.
+- Settings window and persistence.
+- PTZ with watchdog and presets.
+- Main/Substream selector.
+- Reconnection with stream generations.
 
-Resultados en `docs/PHASE2.md`.
+Results in `docs/PHASE2.md`.
 
-### Fase 3 — Empaquetado (completada)
+### Phase 3 — Packaging (done)
 
-- Build LGPL mínima de FFmpeg.
-- AppImage con binario, libs, icono y desktop.
-- Prueba en entorno limpio sin FFmpeg ni `ffplay`.
+- Minimal LGPL FFmpeg build.
+- AppImage with binary, libs, icon and desktop file.
+- Test in a clean environment without FFmpeg or `ffplay`.
 
-Resultados en `docs/PHASE3.md`.
+Results in `docs/PHASE3.md`.
 
-### Fase 4 — Validación (en curso, release v0.1.0)
+### Phase 4 — Validation (in progress, release v0.1.0)
 
-- Watchdog de media y fallback HD→SD.
-- Cierre limpio de pipeline.
-- Audio con `LiveTimeline`, catch-up WSOLA que preserva tono, micro-resampling,
-  buffer adaptativo 300→550 ms y vídeo por PTS con fallback en vivo.
-- Empaquetado Arch estable y release `v0.1.0` publicado; política estable SemVer
-  en `docs/RELEASING.md`.
-- Pendiente: diagnóstico de red/underrun (ver `docs/AUDIO.md`), 30 minutos
-  continuos, apagar/encender cámara, PTZ/presets. `0.1.1` sin publicar.
+- Media watchdog and HD→SD fallback.
+- Clean pipeline shutdown.
+- Audio with `LiveTimeline`, pitch-preserving WSOLA catch-up,
+  micro-resampling, adaptive 300→550 ms buffer and video by PTS with a live
+  fallback.
+- Stable Arch packaging and `v0.1.0` release published; stable SemVer policy
+  in `docs/RELEASING.md`.
+- Pending: network/underrun diagnostics (see `docs/AUDIO.md`), 30 continuous
+  minutes, camera power off/on, PTZ/presets. `0.1.1` unpublished.
 
-### Fase 5 — Windows (futura)
+### Phase 5 — Windows (future)
 
-- Mismo núcleo `cam-core`; shell escritorio y empaquetado MSVC/FFmpeg DLL.
-- Instalador o ZIP firmado; build y prueba en Windows 11.
-- Mismo tag estable `vX.Y.Z` que Linux.
+- Same `cam-core`; desktop shell and MSVC/FFmpeg DLL packaging.
+- Signed installer or ZIP; build and test on Windows 11.
+- Same stable `vX.Y.Z` tag as Linux.
 
-### Fase 6 — Android (futura)
+### Phase 6 — Android (future)
 
-- Reutilizar `cam-core`; shell Android/JNI y audio AAudio, permisos, foreground
-  service y UI táctil.
-- APK/AAB firmado bajo el mismo tag `vX.Y.Z` cuando esté disponible.
+- Reuse `cam-core`; Android/JNI shell and AAudio audio, permissions, foreground
+  service and touch UI.
+- Signed APK/AAB under the same `vX.Y.Z` tag when available.
 
-## Fuera de alcance v1
+## Out of scope for v1
 
-- Android y Android TV (plan futuro, no v1).
+- Android and Android TV (future plan, not v1).
 - Samsung Tizen.
-- Grabaciones.
-- Nube.
-- Host o servidor local.
-- `ffplay` o cualquier reproductor externo.
+- Recordings.
+- Cloud.
+- Local host or server.
+- `ffplay` or any external player.
 
-## Riesgos
+## Risks
 
-- Compatibilidad de `ffmpeg-next` con FFmpeg 9.
-- Construcción del extradata AAC/ADTS.
-- Sincronía audio/vídeo y latencia de ALSA.
-- Peso y licencia de FFmpeg.
-- Build y pruebas en Windows.
+- `ffmpeg-next` compatibility with FFmpeg 9.
+- Building the AAC/ADTS extradata.
+- Audio/video sync and ALSA latency.
+- FFmpeg size and license.
+- Building and testing on Windows.
 
-## Criterio de aceptación v1
+## v1 acceptance criteria
 
-- Abre en Linux sin `ffplay` instalado.
-- Conecta directo a la cámara.
-- Vídeo y audio estables.
-- PTZ y presets funcionan.
-- No abre puertos ni usa red externa.
-- Cierra limpio y no deja procesos.
+- Opens on Linux without `ffplay` installed.
+- Connects straight to the camera.
+- Stable video and audio.
+- PTZ and presets work.
+- Opens no ports and uses no external network.
+- Closes cleanly and leaves no processes behind.

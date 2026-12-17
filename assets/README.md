@@ -1,5 +1,5 @@
 # Assets
 
-Iconos e imágenes de CamDirect Local.
+CamDirect Local icons and images.
 
-Pendiente: icono de la app y capturas para el README.
+Pending: app icon and screenshots for the README.

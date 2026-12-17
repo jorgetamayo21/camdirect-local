@@ -1,32 +1,33 @@
-# Fase 2 — Ajustes, PTZ, presets, HD/SD y reconexión
+# Phase 2 — Settings, PTZ, presets, HD/SD and reconnection
 
-Fecha: 2026-12-13
+Date: 2026-12-13
 
-## Implementado
+## Implemented
 
-- Ventana de ajustes:
-  - IP, puerto, usuario y contraseña.
-  - Stream Substream/Principal.
-  - Audio on/off y dispositivo de salida.
-  - Velocidad PTZ por defecto.
-  - Alta, edición y borrado de presets.
-- Persistencia en `~/.config/camdirect-local/config.toml` (600).
-- Migración inicial desde `~/.config/wifi_cam.env` si no hay config propia.
+- Settings window:
+  - IP, port, user and password.
+  - Substream/Main stream.
+  - Audio on/off and output device.
+  - Default PTZ speed.
+  - Adding, editing and deleting presets.
+- Persistence in `~/.config/camdirect-local/config.toml` (600).
+- Initial migration from `~/.config/wifi_cam.env` when there is no config yet.
 - PTZ:
-  - Flechas con movimiento continuo y stop al soltar.
-- Flechas del teclado (↑↓←→) con el mismo hold/release.
-  - Watchdog: stop automático si no hay refresco en 2 s.
-  - Stop y Giro continuo.
-  - Velocidad 1–63.
+  - Arrows with continuous movement and stop on release.
+  - Keyboard arrows (↑↓←→) with the same hold/release behavior.
+  - Watchdog: automatic stop if there is no refresh within 2 s.
+  - Stop and continuous pan.
+  - Speed 1–63.
 - Presets:
-  - Ir, guardar y borrar.
-  - Presets 1–8; Home de la cámara no se expone.
-- Selector rápido Substream/Principal en la barra superior.
-- Reconexión automática:
-  - Backoff de 2 s.
-  - Generación de stream para resetear decoder, resampler, reloj de audio y cola de vídeo.
+  - Go, save and delete.
+  - Presets 1–8; the camera's Home is not exposed.
+- Quick Substream/Main selector in the top bar.
+- Automatic reconnection:
+  - 2 s backoff.
+  - Stream generation to reset the decoder, resampler, audio clock and video
+    queue.
 
-## Configuración
+## Configuration
 
 ```toml
 [camera]
@@ -38,42 +39,42 @@ stream = 12
 
 [audio]
 enabled = true
-# device = "Nombre exacto del dispositivo"; omitir usa el predeterminado
+# device = "Exact device name"; omit it to use the default
 
 [ptz]
 speed = 20
 
 [[ptz.presets]]
 number = 1
-label = "Entrada"
+label = "Entrance"
 ```
 
-No versionar la configuración real.
+Do not version the real configuration.
 
-## Verificado
+## Verified
 
 - `cargo test --workspace --all-targets`: 14 tests.
-- `PtzClient` Rust contra la cámara: `stop` respondió OK.
-- App release: vídeo + audio + ajustes + PTZ visibles.
-- Serialización TOML y guardado de archivo probados.
-- Substream por defecto; Principal disponible por selector.
+- Rust `PtzClient` against the camera: `stop` answered OK.
+- Release app: video + audio + settings + PTZ visible.
+- TOML serialization and file saving tested.
+- Substream by default; Main available through the selector.
 
-## Corrección UI
+## UI fix
 
-- Panel PTZ en layout vertical con scroll.
-- Cruz 3x3: arriba, izquierda, stop, derecha, abajo.
-- Stop al centro con tooltip; no corta el vídeo.
-- Giro continuo, velocidad y presets debajo.
-- Teclado: flechas para mover; soltar detiene.
+- PTZ panel in a vertical layout with scrolling.
+- 3x3 cross: up, left, stop, right, down.
+- Stop in the center with a tooltip; it does not cut the video.
+- Continuous pan, speed and presets below.
+- Keyboard: arrows to move; release to stop.
 
-## Limitaciones
+## Limitations
 
-- La reconexión no se probó cortando la cámara físicamente.
-- HD no se probó en la app; el SDP confirma 1280x720 en `/livestream/11`.
-- Si la red cae mientras la cámara se mueve, el stop puede fallar; el watchdog
-  reintenta el stop al recuperar el worker.
-- Sin empaquetado FFmpeg todavía.
+- Reconnection was not tested by physically cutting the camera.
+- HD was not tested in the app; the SDP confirms 1280x720 on `/livestream/11`.
+- If the network drops while the camera is moving, the stop may fail; the
+  watchdog retries the stop when the worker recovers.
+- No FFmpeg packaging yet.
 
-## Siguiente
+## Next
 
-Fase 3: FFmpeg LGPL mínimo, AppImage, prueba en entorno limpio.
+Phase 3: minimal LGPL FFmpeg, AppImage, test in a clean environment.

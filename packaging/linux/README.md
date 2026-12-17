@@ -7,30 +7,30 @@ Build:
 ./build-appimage.sh
 ```
 
-El script:
+The script:
 
-- Compila `camdirect-local` contra el FFmpeg LGPL de `../ffmpeg/out`.
-- Arma `AppDir` con binario, libs, icono y desktop.
-- Descarga `appimagetool` si falta.
-- Genera `dist/CamDirectLocal-<versión>-x86_64.AppImage`.
-- No deja rutas locales en lo que se distribuye:
-  - Rust compila con `--remap-path-prefix`: `$HOME` → `/home/builder`,
-    `~/.cargo` → `/cargo` y el repo → `/build/camdirect-local`. Usa
-    `target/appimage` para no invalidar la caché de `target/release`.
-  - FFmpeg se configura con `--prefix=/opt/camdirect-ffmpeg` y se reubica en
-    `../ffmpeg/out` con `DESTDIR`, porque guarda la línea de `configure` dentro
-    de las librerías.
-  - Antes de empaquetar, el script falla si el binario o las libav* contienen
-    `$HOME`.
+- Builds `camdirect-local` against the LGPL FFmpeg in `../ffmpeg/out`.
+- Assembles an `AppDir` with the binary, libs, icon and desktop file.
+- Downloads `appimagetool` if missing.
+- Produces `dist/CamDirectLocal-<version>-x86_64.AppImage`.
+- Leaves no local paths in what is distributed:
+  - Rust builds with `--remap-path-prefix`: `$HOME` → `/home/builder`,
+    `~/.cargo` → `/cargo` and the repo → `/build/camdirect-local`. It uses
+    `target/appimage` so the `target/release` cache is not invalidated.
+  - FFmpeg is configured with `--prefix=/opt/camdirect-ffmpeg` and relocated to
+    `../ffmpeg/out` with `DESTDIR`, because it stores the `configure` line
+    inside the libraries.
+  - Before packaging, the script fails if the binary or the libav* libraries
+    contain `$HOME`.
 
-Resultado verificado:
+Verified result:
 
 - AppImage: **12 MB**.
-- Binario: 23 MB con strip.
-- Libs FFmpeg incluidas: ~5,2 MB.
-- `ldd` carga las libav* desde `AppDir/usr/lib`.
-- Arranca con `env -i` (sin FFmpeg del sistema en `LD_LIBRARY_PATH`).
-- Vídeo, audio y ventana funcionando.
+- Binary: 23 MB stripped.
+- Bundled FFmpeg libs: ~5.2 MB.
+- `ldd` loads the libav* libraries from `AppDir/usr/lib`.
+- Starts with `env -i` (no system FFmpeg in `LD_LIBRARY_PATH`).
+- Video, audio and window working.
 
-La AppImage usa `libasound` del sistema para audio. No requiere `ffplay`,
-Python ni servidor.
+The AppImage uses the system `libasound` for audio. It needs no `ffplay`,
+Python or server.

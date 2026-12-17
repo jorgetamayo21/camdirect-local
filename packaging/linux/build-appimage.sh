@@ -14,22 +14,22 @@ APPIMAGETOOL="$TOOLS/appimagetool-x86_64.AppImage"
 OUT="${OUT:-$DIST/CamDirectLocal-$VERSION-x86_64.AppImage}"
 
 if [[ ! -f "$FFMPEG_PREFIX/lib/libavcodec.so" ]]; then
-  echo "Falta FFmpeg LGPL en $FFMPEG_PREFIX. Ejecutá packaging/ffmpeg/build-lgpl.sh" >&2
+  echo "Missing FFmpeg LGPL in $FFMPEG_PREFIX. Run packaging/ffmpeg/build-lgpl.sh" >&2
   exit 1
 fi
 
 export PKG_CONFIG_PATH="$FFMPEG_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# El binario distribuido no debe llevar rutas locales (usuario, repo, registro
-# de cargo) en mensajes de pánico ni metadatos. Si varias reglas coinciden,
-# rustc aplica la última: $HOME va primero como red de seguridad.
+# The distributed binary must not carry local paths (user, repo, cargo
+# registry) in panic messages or metadata. If several rules match, rustc
+# applies the last one: $HOME goes first as a safety net.
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 REMAP="--remap-path-prefix=$HOME=/home/builder"
 REMAP+=" --remap-path-prefix=$CARGO_HOME_DIR=/cargo"
 REMAP+=" --remap-path-prefix=$ROOT=/build/camdirect-local"
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP"
-# Directorio propio: otros RUSTFLAGS invalidarían la caché de target/release.
+# Separate directory: different RUSTFLAGS would invalidate the target/release cache.
 export CARGO_TARGET_DIR="${APPIMAGE_TARGET_DIR:-$ROOT/target/appimage}"
 cargo build --release --locked -p camdesktop
 
@@ -61,7 +61,7 @@ fi
 
 strip --strip-unneeded "$APPDIR/usr/bin/camdirect-local"
 if grep -aq -e "$HOME" -e "$ROOT" "$APPDIR/usr/bin/camdirect-local" "$APPDIR"/usr/lib/libav*.so.*; then
-  echo "El AppDir contiene rutas locales ($HOME); revisar --remap-path-prefix" >&2
+  echo "The AppDir contains local paths ($HOME); check --remap-path-prefix" >&2
   exit 1
 fi
 for lib in "$APPDIR"/usr/lib/libav*.so.*; do

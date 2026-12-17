@@ -1,7 +1,7 @@
-//! CamDirect Local: módulos de la app de escritorio.
+//! CamDirect Local: desktop app modules.
 //!
-//! Se exponen como librería para que los ejemplos (p. ej. el simulador de
-//! audio) usen el mismo código que la app.
+//! Exposed as a library so the examples (e.g. the audio simulator) use the
+//! same code as the app.
 
 pub mod app;
 pub mod audio;

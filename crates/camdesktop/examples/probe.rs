@@ -21,9 +21,9 @@ fn main() -> Result<()> {
         });
     let config = CameraConfig::from_env_file(&env_path)
         .with_context(|| format!("config {}", env_path.display()))?;
-    let mut stream = CameraStream::open(&config).context("abrir stream")?;
+    let mut stream = CameraStream::open(&config).context("open stream")?;
     println!(
-        "conectado: video_pt={} audio_pt={:?}",
+        "connected: video_pt={} audio_pt={:?}",
         stream.info.video_pt, stream.info.audio_pt
     );
 
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
     while (video_frames < TARGET_FRAMES || audio_frames < TARGET_FRAMES)
         && Instant::now() < deadline
     {
-        let packet = stream.recv().context("leer paquete")?;
+        let packet = stream.recv().context("read packet")?;
         if packet.payload_type == stream.info.video_pt {
             let pts = clock.pts_us(packet.timestamp);
             let data = to_annexb(&packet.payload);
@@ -76,7 +76,7 @@ fn main() -> Result<()> {
     }
 
     let Some((width, height)) = video_size else {
-        bail!("sin frames de vídeo");
+        bail!("no video frames");
     };
     println!(
         "video: {width}x{height} frames={video_frames} pts={:?}..{:?}",
@@ -88,27 +88,27 @@ fn main() -> Result<()> {
             audio_pts.0, audio_pts.1
         );
     } else {
-        println!("audio: sin frames");
+        println!("audio: no frames");
     }
     if video_frames < TARGET_FRAMES || audio_frames < TARGET_FRAMES {
-        bail!("objetivo incompleto: video={video_frames} audio={audio_frames}");
+        bail!("goal not reached: video={video_frames} audio={audio_frames}");
     }
     Ok(())
 }
 
 fn build_video_decoder() -> Result<decoder::Video> {
-    let codec = decoder::find(codec::Id::H264).context("decoder H264 no disponible")?;
+    let codec = decoder::find(codec::Id::H264).context("H264 decoder not available")?;
     let mut context = codec::Context::new_with_codec(codec);
     context.set_time_base((1, 1_000_000));
-    context.decoder().video().context("abrir decoder H264")
+    context.decoder().video().context("open H264 decoder")
 }
 
 fn build_audio_decoder(header: &AdtsHeader) -> Result<decoder::Audio> {
-    let codec = decoder::find(codec::Id::AAC).context("decoder AAC no disponible")?;
+    let codec = decoder::find(codec::Id::AAC).context("AAC decoder not available")?;
     let mut context = codec::Context::new_with_codec(codec);
     context.set_extradata(Some(header.audio_specific_config()));
     context.set_time_base((1, 1_000_000));
-    context.decoder().audio().context("abrir decoder AAC")
+    context.decoder().audio().context("open AAC decoder")
 }
 
 fn decode_video(

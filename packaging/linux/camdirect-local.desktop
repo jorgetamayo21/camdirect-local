@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=CamDirect Local
-Comment=Visor local y control PTZ para cámara EseeCloud
+Comment=Local viewer and PTZ control for EseeCloud cameras
 Exec=camdirect-local
 Icon=camdirect-local
 Terminal=false

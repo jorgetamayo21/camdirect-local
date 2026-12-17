@@ -27,7 +27,7 @@ impl CameraStream {
         Self::from_reader(Box::new(response.into_reader()))
     }
 
-    /// Lee la cabecera SDP de un cuerpo `/livestream/NN` ya abierto.
+    /// Reads the SDP header from an already opened `/livestream/NN` body.
     pub fn from_reader(reader: Box<dyn Read + Send>) -> Result<Self> {
         let mut reader = BufReader::with_capacity(512, reader);
         let info = read_sdp(&mut reader)?;
@@ -38,7 +38,7 @@ impl CameraStream {
         })
     }
 
-    /// Paquetes descartados por RTP inválido desde que se abrió el stream.
+    /// Packets dropped as invalid RTP since the stream was opened.
     pub fn skipped_packets(&self) -> u64 {
         self.skipped
     }
@@ -49,7 +49,7 @@ impl CameraStream {
             self.reader.read_exact(&mut header)?;
             if header[0] != 0x24 {
                 return Err(Error::Protocol(format!(
-                    "trama intercalada inválida: 0x{:02x}",
+                    "invalid interleaved frame: 0x{:02x}",
                     header[0]
                 )));
             }
@@ -58,12 +58,12 @@ impl CameraStream {
                 continue;
             }
             if size > MAX_PACKET_SIZE {
-                return Err(Error::Protocol(format!("paquete demasiado grande: {size}")));
+                return Err(Error::Protocol(format!("packet too large: {size}")));
             }
             let mut packet = vec![0_u8; size as usize];
             self.reader.read_exact(&mut packet)?;
-            // La trama está bien delimitada: un RTP inválido se descarta sin
-            // perder la sincronía ni la conexión.
+            // The frame is well delimited: an invalid RTP packet is dropped without
+            // losing sync or the connection.
             match RtpPacket::parse(&packet) {
                 Ok(packet) => return Ok(packet),
                 Err(_) => self.skipped = self.skipped.saturating_add(1),
@@ -78,7 +78,7 @@ fn read_sdp<R: BufRead>(reader: &mut R) -> Result<SdpInfo> {
         let mut line = String::new();
         let read = reader.read_line(&mut line)?;
         if read == 0 {
-            return Err(Error::Protocol("SDP truncado".to_string()));
+            return Err(Error::Protocol("truncated SDP".to_string()));
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
@@ -86,7 +86,7 @@ fn read_sdp<R: BufRead>(reader: &mut R) -> Result<SdpInfo> {
         }
         lines.push(trimmed.to_string());
         if lines.len() > 128 {
-            return Err(Error::Protocol("SDP demasiado largo".to_string()));
+            return Err(Error::Protocol("SDP too long".to_string()));
         }
     }
     SdpInfo::parse_lines(lines.iter().map(String::as_str))

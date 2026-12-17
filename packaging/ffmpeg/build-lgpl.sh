@@ -21,9 +21,9 @@ fi
 cd "$SRC"
 make distclean >/dev/null 2>&1 || true
 
-# FFmpeg guarda la línea de configure dentro de las librerías
-# (avutil_configuration). Se compila con un prefijo neutro, se instala por
-# DESTDIR y se reubica en $PREFIX, para no distribuir rutas locales.
+# FFmpeg stores the configure line inside the libraries
+# (avutil_configuration). Build with a neutral prefix, install through
+# DESTDIR and relocate into $PREFIX, so no local paths are distributed.
 BUILD_PREFIX="/opt/camdirect-ffmpeg"
 STAGE="$WORK/stage"
 
@@ -76,4 +76,4 @@ cp -a "$STAGE$BUILD_PREFIX/." "$PREFIX/"
 rm -rf "$STAGE"
 sed -i "s#$BUILD_PREFIX#$PREFIX#g" "$PREFIX"/lib/pkgconfig/*.pc
 
-echo "FFmpeg LGPL en $PREFIX"
+echo "FFmpeg LGPL in $PREFIX"

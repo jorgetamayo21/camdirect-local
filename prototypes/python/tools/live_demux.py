@@ -40,7 +40,7 @@ def read_exact(stream, size):
     while remaining > 0:
         chunk = stream.read(remaining)
         if not chunk:
-            raise EOFError("stream cerrado")
+            raise EOFError("stream closed")
         chunks.append(chunk)
         remaining -= len(chunk)
     return b"".join(chunks)
@@ -51,7 +51,7 @@ def parse_sdp(stream):
     while True:
         line = stream.readline()
         if not line:
-            raise EOFError("sin cabecera SDP")
+            raise EOFError("no SDP header")
         if line in (b"\r\n", b"\n"):
             break
         lines.append(line.decode("latin1", "replace").strip())
@@ -175,7 +175,7 @@ def main():
     password = os.environ.get("CAM_PASS", env.get("CAM_PASS", ""))
     host = os.environ.get("CAM_IP", env.get("CAM_IP", "192.0.2.10"))
     if not user or not password:
-        print(f"Faltan CAM_USER/CAM_PASS en {args.env}", file=sys.stderr)
+        print(f"Missing CAM_USER/CAM_PASS in {args.env}", file=sys.stderr)
         return 1
 
     out_dir = os.path.abspath(args.out)
@@ -189,21 +189,21 @@ def main():
     try:
         response = urllib.request.urlopen(request, timeout=10)
     except urllib.error.HTTPError as err:
-        print(f"HTTP {err.code} en {url}", file=sys.stderr)
+        print(f"HTTP {err.code} at {url}", file=sys.stderr)
         return 1
     except urllib.error.URLError as err:
-        print(f"No se pudo conectar: {err.reason}", file=sys.stderr)
+        print(f"Could not connect: {err.reason}", file=sys.stderr)
         return 1
 
     try:
         video_pt, audio_pt = parse_sdp(response)
     except EOFError as err:
-        print(f"Stream inválido: {err}", file=sys.stderr)
+        print(f"Invalid stream: {err}", file=sys.stderr)
         response.close()
         return 1
 
     if video_pt is None:
-        print("El stream no anuncia vídeo H264", file=sys.stderr)
+        print("The stream does not announce H264 video", file=sys.stderr)
         response.close()
         return 1
 
@@ -213,7 +213,7 @@ def main():
     try:
         proc = start_ffmpeg(out_dir, ts_read)
     except OSError as err:
-        print(f"No se pudo iniciar ffmpeg: {err}", file=sys.stderr)
+        print(f"Could not start ffmpeg: {err}", file=sys.stderr)
         os.close(ts_read)
         os.close(ts_write)
         response.close()
@@ -246,11 +246,11 @@ def main():
             if args.seconds and now - started >= args.seconds:
                 break
             if proc.poll() is not None:
-                print(f"ffmpeg terminó con código {proc.returncode}", file=sys.stderr)
+                print(f"ffmpeg exited with code {proc.returncode}", file=sys.stderr)
                 break
             header = read_exact(response, 8)
             if header[0] != 0x24:
-                print(f"Trama inválida: 0x{header[0]:02x}", file=sys.stderr)
+                print(f"Invalid frame: 0x{header[0]:02x}", file=sys.stderr)
                 break
             size = struct.unpack(">I", header[4:8])[0]
             if size == 0:
@@ -278,13 +278,13 @@ def main():
             if now - last_report >= 5:
                 print(
                     f"stats video={video_frames} audio={audio_frames} "
-                    f"otros={other_frames} audio_no_adts={bad_audio}",
+                    f"other={other_frames} audio_no_adts={bad_audio}",
                     file=sys.stderr,
                 )
                 last_report = now
     except (EOFError, BrokenPipeError, OSError) as err:
         if not stopped:
-            print(f"Stream cortado: {err}", file=sys.stderr)
+            print(f"Stream interrupted: {err}", file=sys.stderr)
     finally:
         try:
             os.close(ts_write)
@@ -301,8 +301,8 @@ def main():
         response.close()
 
     print(
-        f"listo: {os.path.join(out_dir, 'live.m3u8')} "
-        f"video={video_frames} audio={audio_frames} otros={other_frames}",
+        f"done: {os.path.join(out_dir, 'live.m3u8')} "
+        f"video={video_frames} audio={audio_frames} other={other_frames}",
         file=sys.stderr,
     )
     return 0

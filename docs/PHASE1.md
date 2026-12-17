@@ -1,38 +1,38 @@
-# Fase 1 — Vídeo, audio y ventana mínima
+# Phase 1 — Video, audio and a minimal window
 
-Fecha: 2026-12-13
+Date: 2026-12-13
 
-## Objetivo
+## Goal
 
-Ver la cámara con audio sincronizado, sin ajustes ni PTZ.
+Watch the camera with synchronized audio, without settings or PTZ.
 
-## Implementado
+## Implemented
 
 - `crates/camdesktop/src/pipeline.rs`:
-  - Hilo de red directo a la cámara.
-  - Hilo de decode H.264.
-  - Hilo de decode AAC + resample.
-  - Canales acotados entre etapas.
+  - Network thread connected straight to the camera.
+  - H.264 decode thread.
+  - AAC decode + resample thread.
+  - Bounded channels between stages.
 - `crates/camdesktop/src/audio.rs`:
-  - Salida `cpal` F32/I16/U16.
-  - Ring buffer de 1 segundo.
-  - Reloj de audio por muestras reproducidas.
+  - `cpal` output F32/I16/U16.
+  - 1-second ring buffer.
+  - Audio clock based on played samples.
 - `crates/camdesktop/src/app.rs`:
-  - Ventana `egui`.
-  - Textura RGBA del vídeo.
-  - Selección de frame por reloj de audio.
-  - Estado y datos de audio.
-- `crates/camdesktop/src/main.rs`: arranque de la app.
+  - `egui` window.
+  - RGBA video texture.
+  - Frame selection by audio clock.
+  - Status and audio info.
+- `crates/camdesktop/src/main.rs`: app startup.
 
-## Prueba
+## Test
 
-Comando:
+Command:
 
 ```bash
 cargo run -p camdesktop
 ```
 
-Prueba continua debug de 5 min 26 s:
+Continuous debug run of 5 min 26 s:
 
 ```text
 video frames=4547
@@ -42,7 +42,7 @@ RSS=~278 MB
 CPU debug=~89%
 ```
 
-Prueba continua release de 5 min 38 s:
+Continuous release run of 5 min 38 s:
 
 ```text
 video frames=4707
@@ -52,26 +52,26 @@ RSS=~224 MB
 CPU release=~18.4%
 ```
 
-- Sin errores, sin desconexiones.
-- Audio activo en PipeWire: `float32le 2ch 44100Hz`.
-- Ventana `CamDirect Local` visible.
-- Vídeo renderizado distinto de negro.
-- Stream SD por defecto: 640x360.
-- Sin host, sin archivos, sin `ffplay`.
+- No errors, no disconnections.
+- Audio active in PipeWire: `float32le 2ch 44100Hz`.
+- `CamDirect Local` window visible.
+- Rendered video not black.
+- SD stream by default: 640x360.
+- No host, no files, no `ffplay`.
 
-## Build release
+## Release build
 
-- Binario release: 31 MB.
-- Binario con `strip`: 23 MB.
-- FFmpeg todavía del sistema; falta empaquetado LGPL.
+- Release binary: 31 MB.
+- Binary after `strip`: 23 MB.
+- FFmpeg still from the system; LGPL packaging pending.
 
-## Limitaciones actuales
+## Current limitations
 
-- Sin reconexión automática.
-- Sin ajustes ni PTZ.
-- Sin presets.
-- Sin selector HD/SD.
+- No automatic reconnection.
+- No settings or PTZ.
+- No presets.
+- No HD/SD selector.
 
-## Siguiente
+## Next
 
-Fase 2: ajustes, PTZ, presets, selector HD/SD y reconexión.
+Phase 2: settings, PTZ, presets, HD/SD selector and reconnection.

@@ -13,7 +13,7 @@ function loadPlaywright() {
       return require(candidate);
     } catch {}
   }
-  throw new Error('No encuentro playwright-core. Definí PLAYWRIGHT_CORE.');
+  throw new Error('playwright-core not found. Set PLAYWRIGHT_CORE.');
 }
 
 function resolveChrome() {
@@ -31,7 +31,7 @@ function resolveChrome() {
       }
     }
   }
-  throw new Error('No encuentro Chromium de Playwright. Definí CHROME_PATH.');
+  throw new Error('Playwright Chromium not found. Set CHROME_PATH.');
 }
 
 const { chromium } = loadPlaywright();
@@ -45,7 +45,7 @@ if (process.argv[2] === '--check') {
 
 const outDir = process.argv[2];
 if (!outDir) {
-  console.error('Uso: capture_ws.js <directorio_salida>');
+  console.error('Usage: capture_ws.js <output_dir>');
   process.exit(2);
 }
 

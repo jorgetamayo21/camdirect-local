@@ -22,7 +22,7 @@ impl SdpInfo {
             let pt = parts
                 .next()
                 .and_then(|value| value.parse::<u8>().ok())
-                .ok_or_else(|| Error::Protocol(format!("payload type inválido en {line}")))?;
+                .ok_or_else(|| Error::Protocol(format!("invalid payload type in {line}")))?;
             match kind {
                 "video" => video_pt = Some(pt),
                 "audio" => audio_pt = Some(pt),
@@ -31,7 +31,7 @@ impl SdpInfo {
         }
         Ok(Self {
             video_pt: video_pt
-                .ok_or_else(|| Error::Protocol("SDP sin stream de vídeo".to_string()))?,
+                .ok_or_else(|| Error::Protocol("SDP has no video stream".to_string()))?,
             audio_pt,
         })
     }

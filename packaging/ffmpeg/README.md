@@ -1,29 +1,29 @@
 # FFmpeg LGPL
 
-Build mínima para empaquetar con la app:
+Minimal build to package with the app:
 
-- Decoders: H.264 y AAC.
+- Decoders: H.264 and AAC.
 - Parser: H.264.
-- Librerías: avcodec, avutil, swscale, swresample.
-- Sin encoders, sin avformat, sin red, sin GPL.
+- Libraries: avcodec, avutil, swscale, swresample.
+- No encoders, no avformat, no network, no GPL.
 
-Build reproducible:
+Reproducible build:
 
 ```bash
 ./build-lgpl.sh
 ```
 
-El script descarga FFmpeg 9.1, lo configura sin componentes opcionales y lo
-instala en `out/`. Resultado verificado:
+The script downloads FFmpeg 9.1, configures it without optional components and
+installs it into `out/`. Verified result:
 
-- `libavcodec` 2,1 MB
+- `libavcodec` 2.1 MB
 - `libavformat` 300 KB
 - `libavutil` 891 KB
-- `libswscale` 1,8 MB
+- `libswscale` 1.8 MB
 - `libswresample` 159 KB
-- Solo depende de libc/libm además de las libs FFmpeg.
+- Depends only on libc/libm besides the FFmpeg libs.
 
-Opciones principales:
+Main options:
 
 ```bash
 --disable-everything --disable-programs --disable-doc --disable-network
@@ -36,7 +36,7 @@ Opciones principales:
 --disable-vulkan --disable-opencl
 ```
 
-`--disable-x86asm` evita depender de nasm. Si se habilita asm, swscale puede
-usar conversiones aceleradas.
+`--disable-x86asm` avoids depending on nasm. With asm enabled, swscale can use
+accelerated conversions.
 
-No versionar `work/` ni `out/`. Solo el script, el README y las licencias.
+Do not version `work/` or `out/`. Only the script, the README and the licenses.

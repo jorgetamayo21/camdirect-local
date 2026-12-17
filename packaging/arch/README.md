@@ -1,27 +1,27 @@
 # Arch Linux
 
-Paquete estable usando FFmpeg y ALSA del sistema.
+Stable package using the system FFmpeg and ALSA.
 
-## Dependencias
+## Dependencies
 
-- `base-devel` (para `makepkg`)
+- `base-devel` (for `makepkg`)
 - `rust`
 - `pkgconf`
 - `ffmpeg` 9.1+
 - `alsa-lib`
 
-## Compilar e instalar
+## Build and install
 
 ```bash
 cd packaging/arch
 makepkg -si
 ```
 
-El paquete descarga el tarball del release `v$pkgver` desde GitHub y verifica su
-`sha256`. Para una versión nueva, actualizar `pkgver` y el checksum con
-`updpkgsums` después de publicar el release.
+The package downloads the `v$pkgver` release tarball from GitHub and verifies
+its `sha256`. For a new version, update `pkgver` and the checksum with
+`updpkgsums` after publishing the release.
 
-## Verificar sin instalar
+## Verify without installing
 
 ```bash
 namcap PKGBUILD
@@ -29,26 +29,28 @@ makepkg --cleanbuild --force
 sudo pacman -U camdirect-local-*.pkg.tar.zst
 ```
 
-## Uso
+## Usage
 
 ```bash
 camdirect-local
 ```
 
-También aparece en el menú como **CamDirect Local**.
+It also shows up in the menu as **CamDirect Local**.
 
-Configuración: `~/.config/camdirect-local/config.toml` (modo 600).
-La primera ejecución abre Ajustes; migra desde `~/.config/wifi_cam.env` si existe.
+Configuration: `~/.config/camdirect-local/config.toml` (mode 600).
+The first run opens Settings; it migrates from `~/.config/wifi_cam.env` if it
+exists.
 
-## Desinstalar
+## Uninstall
 
 ```bash
 sudo pacman -Rns camdirect-local
 ```
 
-## Notas
+## Notes
 
-- Solo release estable; no hay paquete rolling `-git`.
-- El paquete enlaza dinámicamente `ffmpeg` del sistema; no incluye FFmpeg LGPL.
-- Si Arch cambia el SONAME mayor de FFmpeg, actualizar/recompilar el paquete.
-- Proceso completo de release en `docs/RELEASING.md`.
+- Stable releases only; there is no rolling `-git` package.
+- The package dynamically links the system `ffmpeg`; it does not include the
+  LGPL FFmpeg build.
+- If Arch changes FFmpeg's major SONAME, update/rebuild the package.
+- Full release process in `docs/RELEASING.md`.

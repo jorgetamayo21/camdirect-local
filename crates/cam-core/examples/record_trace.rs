@@ -1,13 +1,13 @@
-//! Graba una traza de temporización del stream: hora de llegada y cabecera RTP
-//! de cada paquete. No guarda vídeo ni audio, solo tiempos y tamaños.
+//! Records a timing trace of the stream: arrival time and RTP header of
+//! every packet. It stores no video or audio, only times and sizes.
 //!
-//! cargo run -p cam-core --example record_trace -- --stream 12 --seconds 300 [--out traza.csv]
+//! cargo run -p cam-core --example record_trace -- --stream 12 --seconds 300 [--out trace.csv]
 //!
-//! Formato CSV (`#` = comentario):
+//! CSV format (`#` = comment):
 //!   arrival_us,pt,seq,rtp_ts,bytes,aac_samples
-//! `arrival_us` es tiempo monotónico desde el inicio de la grabación.
-//! `aac_samples` cuenta muestras AAC del payload (0 en vídeo/control).
-//! Una línea `# reconnect arrival_us=N` marca una reconexión.
+//! `arrival_us` is monotonic time since the recording started.
+//! `aac_samples` counts the AAC samples in the payload (0 for video/control).
+//! A `# reconnect arrival_us=N` line marks a reconnection.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -34,12 +34,12 @@ fn parse_args() -> Result<Args, String> {
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
-        let mut value = || iter.next().ok_or(format!("falta valor para {flag}"));
+        let mut value = || iter.next().ok_or(format!("missing value for {flag}"));
         match flag.as_str() {
-            "--stream" => args.stream = value()?.parse().map_err(|_| "stream inválido")?,
-            "--seconds" => args.seconds = value()?.parse().map_err(|_| "seconds inválido")?,
+            "--stream" => args.stream = value()?.parse().map_err(|_| "invalid stream")?,
+            "--seconds" => args.seconds = value()?.parse().map_err(|_| "invalid seconds")?,
             "--out" => args.out = Some(PathBuf::from(value()?)),
-            other => return Err(format!("argumento desconocido: {other}")),
+            other => return Err(format!("unknown argument: {other}")),
         }
     }
     Ok(args)
@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut stream = match CameraStream::open(&config) {
             Ok(stream) => stream,
             Err(err) => {
-                eprintln!("abrir stream: {err}; reintento en 2 s");
+                eprintln!("open stream: {err}; retrying in 2 s");
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             }
@@ -124,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let packet = match stream.recv() {
                 Ok(packet) => packet,
                 Err(err) => {
-                    eprintln!("stream: {err}; reconectando");
+                    eprintln!("stream: {err}; reconnecting");
                     break;
                 }
             };
@@ -145,7 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             packets += 1;
             if last_report.elapsed() >= Duration::from_secs(10) {
                 eprintln!(
-                    "{:>4} s: paquetes={packets} reconexiones={reconnects}",
+                    "{:>4} s: packets={packets} reconnects={reconnects}",
                     start.elapsed().as_secs()
                 );
                 last_report = Instant::now();
@@ -154,7 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     writer.flush()?;
     eprintln!(
-        "traza: {} paquetes={packets} reconexiones={reconnects}",
+        "trace: {} packets={packets} reconnects={reconnects}",
         out.display()
     );
     Ok(())

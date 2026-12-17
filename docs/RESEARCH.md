@@ -1,40 +1,42 @@
-# Investigación
+# Research
 
-## Repos revisados
+## Repos reviewed
 
-- `jingle-jew/esee-cloud-home-assistant`: integración local para Home Assistant.
-  Usa Bubble/go2rtc, snapshots NetSDK y CGI local para PTZ. Requiere HA y host.
-  Sirvió como referencia de endpoints PTZ.
-- `Smeagolworms4/ha-eseecloud`: integración para cámaras a batería por kp2p/nube.
-  No aplica a este modelo con HTTP local.
-- `dooxlait/hiseeu-kp2p`: kp2p local para NVRs con WebSocket en puerto 10000.
-  No aplica: esta cámara solo expone HTTP 80.
-- `natureglass/haven-tizen-ha`: cliente Samsung Tizen para cámaras de HA por HLS.
-  Requiere HA y host.
-- `go2rtc` con source `eseecloud://`: lee el stream, pero solo soporta audio
-  G711. Esta cámara envía AAC.
-- `Frigate`/`Jellyfin`: NVR y clientes de medios; no integran esta cámara directo.
+- `jingle-jew/esee-cloud-home-assistant`: local integration for Home Assistant.
+  Uses Bubble/go2rtc, NetSDK snapshots and the local CGI for PTZ. Requires HA
+  and a host. Served as the reference for the PTZ endpoints.
+- `Smeagolworms4/ha-eseecloud`: integration for battery cameras over kp2p/cloud.
+  Does not apply to this model with local HTTP.
+- `dooxlait/hiseeu-kp2p`: local kp2p for NVRs with a WebSocket on port 10000.
+  Does not apply: this camera only exposes HTTP 80.
+- `natureglass/haven-tizen-ha`: Samsung Tizen client for HA cameras over HLS.
+  Requires HA and a host.
+- `go2rtc` with the `eseecloud://` source: reads the stream, but only supports
+  G711 audio. This camera sends AAC.
+- `Frigate`/`Jellyfin`: NVR and media clients; they do not integrate this
+  camera directly.
 
-## Decisión
+## Decision
 
-La ruta con Home Assistant se descartó porque exige un host. La app será directa:
+The Home Assistant route was dropped because it requires a host. The app is
+direct:
 
-- Rust para protocolo, red y UI.
-- FFmpeg embebido para decode.
-- cpal para audio.
-- Sin navegador, sin servidor, sin `ffplay`.
+- Rust for protocol, network and UI.
+- Embedded FFmpeg for decoding.
+- cpal for audio.
+- No browser, no server, no `ffplay`.
 
-## Audio y entrega del stream
+## Audio and stream delivery
 
-- La cámara entrega audio AAC en ráfagas y con jitter variable (gaps p95
-  ~288–330 ms y máx 408–617 ms en captura cruda HD/SD; en pruebas con app se
-  observaron `net max_gap_ms` de hasta 1.6 s).
-- El timestamp RTP de audio/vídeo está en microsegundos, pero no conviene mapear
-  PTS a reloj de pared: en arranque la cámara manda ráfagas con PTS adelantados.
-  Se usa `LiveTimeline` del último paquete de vídeo.
-- Alternativas evaluadas:
-  - resync destructivo de 500 ms: descartado por cortes cíclicos;
-  - buffer FIFO grande/trim por longitud: descartado porque descarta audio válido;
-  - WSOLA con micro-resampling y buffer adaptativo: elegido; preserva tono y
-    mantiene sincronía, aunque la continuidad depende del jitter de red.
-- Detalle de experimentos, métricas y bugs en `docs/AUDIO.md`.
+- The camera delivers AAC audio in bursts and with variable jitter (gaps p95
+  ~288–330 ms and max 408–617 ms in raw HD/SD captures; tests with the app
+  showed `net max_gap_ms` up to 1.6 s).
+- The audio/video RTP timestamp is in microseconds, but mapping PTS to wall
+  clock is not advisable: at startup the camera sends bursts with early PTS.
+  `LiveTimeline` from the last video packet is used.
+- Alternatives evaluated:
+  - destructive 500 ms resync: dropped because of cyclic dropouts;
+  - large FIFO buffer / trim by length: dropped because it discards valid audio;
+  - WSOLA with micro-resampling and an adaptive buffer: chosen; it preserves
+    pitch and keeps sync, although continuity depends on network jitter.
+- Experiments, metrics and bugs in detail: `docs/AUDIO.md`.

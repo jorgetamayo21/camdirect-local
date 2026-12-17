@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--no-audio", action="store_true")
     parser.add_argument("--rtp-clock", type=int, default=1000000)
     parser.add_argument("--env", default=os.environ.get("CAM_ENV", os.path.expanduser("~/.config/wifi_cam.env")))
-    parser.add_argument("--title", default="Cámara WiFi")
+    parser.add_argument("--title", default="WiFi camera")
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--seconds", type=int, default=5)
     args = parser.parse_args()
@@ -38,7 +38,7 @@ def main():
     password = os.environ.get("CAM_PASS", env.get("CAM_PASS", ""))
     host = os.environ.get("CAM_IP", env.get("CAM_IP", "192.0.2.10"))
     if not user or not password:
-        print(f"Faltan CAM_USER/CAM_PASS en {args.env}", file=sys.stderr)
+        print(f"Missing CAM_USER/CAM_PASS in {args.env}", file=sys.stderr)
         return 1
 
     url = f"http://{host}/livestream/{args.stream}"
@@ -47,21 +47,21 @@ def main():
     try:
         response = urllib.request.urlopen(request, timeout=10)
     except urllib.error.HTTPError as err:
-        print(f"HTTP {err.code} en {url}", file=sys.stderr)
+        print(f"HTTP {err.code} at {url}", file=sys.stderr)
         return 1
     except urllib.error.URLError as err:
-        print(f"No se pudo conectar: {err.reason}", file=sys.stderr)
+        print(f"Could not connect: {err.reason}", file=sys.stderr)
         return 1
 
     try:
         video_pt, audio_pt = parse_sdp(response)
     except EOFError as err:
-        print(f"Stream inválido: {err}", file=sys.stderr)
+        print(f"Invalid stream: {err}", file=sys.stderr)
         response.close()
         return 1
 
     if video_pt is None:
-        print("El stream no anuncia vídeo H264", file=sys.stderr)
+        print("The stream does not announce H264 video", file=sys.stderr)
         response.close()
         return 1
 
@@ -85,7 +85,7 @@ def main():
     try:
         player = subprocess.Popen(player_cmd, stdin=subprocess.PIPE)
     except OSError as err:
-        print(f"No se pudo iniciar el reproductor: {err}", file=sys.stderr)
+        print(f"Could not start the player: {err}", file=sys.stderr)
         response.close()
         return 1
 
@@ -112,7 +112,7 @@ def main():
                 break
             header = read_exact(response, 8)
             if header[0] != 0x24:
-                print(f"Trama inválida: 0x{header[0]:02x}", file=sys.stderr)
+                print(f"Invalid frame: 0x{header[0]:02x}", file=sys.stderr)
                 break
             size = struct.unpack(">I", header[4:8])[0]
             if size == 0:
@@ -133,7 +133,7 @@ def main():
                 last_tables = now
     except (EOFError, BrokenPipeError, OSError) as err:
         if not stopped:
-            print(f"Stream cortado: {err}", file=sys.stderr)
+            print(f"Stream interrupted: {err}", file=sys.stderr)
     finally:
         try:
             player.stdin.close()

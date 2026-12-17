@@ -10,19 +10,19 @@ APPIMAGE="packaging/linux/dist/CamDirectLocal-$VERSION-x86_64.AppImage"
 TARBALL_NAME="camdirect-local-$VERSION.tar.gz"
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Versión inválida: $VERSION" >&2
+  echo "Invalid version: $VERSION" >&2
   exit 1
 fi
 if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-  echo "Falta tag $TAG. Crear y pushear tag anotado antes." >&2
+  echo "Missing tag $TAG. Create and push an annotated tag first." >&2
   exit 1
 fi
 if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "$TAG^{commit}")" ]]; then
-  echo "HEAD no coincide con $TAG. Hacer checkout del tag." >&2
+  echo "HEAD does not match $TAG. Check out the tag." >&2
   exit 1
 fi
 if [[ -n "$(git status --porcelain)" ]]; then
-  echo "Árbol de trabajo sucio. Commitear antes del release." >&2
+  echo "Dirty working tree. Commit before releasing." >&2
   exit 1
 fi
 
@@ -62,5 +62,5 @@ else
     --title "CamDirect Local $VERSION" --generate-notes
 fi
 
-echo "Release $TAG publicado."
-echo "Commitear checksum: git add packaging/arch/PKGBUILD && git commit -m \"build(arch): pin $VERSION release checksums\""
+echo "Release $TAG published."
+echo "Commit the checksum: git add packaging/arch/PKGBUILD && git commit -m \"build(arch): pin $VERSION release checksums\""
